@@ -77,6 +77,7 @@ class VoiceInputManager {
     private var convOutBuffer: AVAudioPCMBuffer?
     /// converter 是按「tap 回调里拿到的真实 buffer 格式」建立的，这里记下它对应的输入格式
     private var converterInputFormat: AVAudioFormat?
+    private let audioLock = NSLock()
     private var samplesLock = NSLock()
     private var lastLevelEmit = Date.distantPast
     /// 采集启动过程中的保护位：此时不能因为配置变更把刚起来的引擎拆掉
@@ -328,6 +329,8 @@ class VoiceInputManager {
             AVCaptureDevice.requestAccess(for: .audio) { granted in
                 DispatchQueue.main.async {
                     if granted {
+                        // 授权弹窗期间用户可能已松开右 ⌘，避免释放后仍自动卡在录音态
+                        guard self.rightCommandDown else { return }
                         self.beginCapture()
                     } else {
                         self.emit(.error, 0, "未获得麦克风权限")
@@ -550,9 +553,15 @@ class VoiceInputManager {
 
     private func handleAudioBuffer(_ buffer: AVAudioPCMBuffer) {
         guard buffer.frameLength > 0 else { return }
-        guard prepareConverter(for: buffer.format) else { return }
-        // 关键防护 1：局部强引用 converter 与 convOutBuffer，防止主线程 stopEngine 析构引发 CoreAudio 实时线程野指针崩溃
-        guard let conv = self.converter, let out = self.convOutBuffer else { return }
+        audioLock.lock()
+        guard prepareConverter(for: buffer.format),
+              let conv = self.converter,
+              let out = self.convOutBuffer else {
+            audioLock.unlock()
+            return
+        }
+        let liveSession = self.activeLiveSession
+        audioLock.unlock()
 
         out.frameLength = 0
         var inputConsumed = false
@@ -603,7 +612,7 @@ class VoiceInputManager {
         samplesLock.unlock()
 
         if let chunk = chunkToStream {
-            activeLiveSession?.sendChunk(chunk)
+            liveSession?.sendChunk(chunk)
         }
 
         for i in 0..<toCopy {
@@ -649,12 +658,14 @@ class VoiceInputManager {
             engine.reset()
         }
 
+        audioLock.lock()
         let oldConv = converter
         let oldOut = convOutBuffer
         let oldFormat = converterInputFormat
         converter = nil
         convOutBuffer = nil
         converterInputFormat = nil
+        audioLock.unlock()
 
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) {
             _ = oldEngine

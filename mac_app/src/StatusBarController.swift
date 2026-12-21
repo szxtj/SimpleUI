@@ -21,8 +21,7 @@ class StatusBarController: NSObject, NSMenuDelegate {
     var onOpenSpotlight: (() -> Void)?
     var onToggleSubtitles: (() -> Void)?
     var onOpenTranslator: (() -> Void)?
-    /// 独立窗口入口（与侧栏的 3D / Markdown 按钮走同一套 controller）
-    var onOpenScene3d: (() -> Void)?
+    /// 独立窗口入口（与侧栏的 Markdown / 文件夹检索按钮走同一套 controller）
     var onOpenFolderSearch: (() -> Void)?
     var onOpenMarkdownEditor: (() -> Void)?
 
@@ -34,7 +33,6 @@ class StatusBarController: NSObject, NSMenuDelegate {
     private var subtitlesStatusItem: NSMenuItem!
     private var translateStatusItem: NSMenuItem!
     private var ocrStatusItem: NSMenuItem!
-    private var scene3dStatusItem: NSMenuItem!
     private var folderSearchStatusItem: NSMenuItem!
     private var subtitleMenuItem: NSMenuItem!
     private var translatorMenuItem: NSMenuItem!
@@ -85,7 +83,6 @@ class StatusBarController: NSObject, NSMenuDelegate {
 
     private var openMainItem: NSMenuItem?
     private var openSpotlightItem: NSMenuItem?
-    private var scene3dWindowItem: NSMenuItem?
     private var folderSearchWindowItem: NSMenuItem?
     private var markdownEditorItem: NSMenuItem?
     private var quitItem: NSMenuItem?
@@ -101,7 +98,6 @@ class StatusBarController: NSObject, NSMenuDelegate {
     private var lblSubtitlesSvc: String { zh ? "实时字幕" : "Live Subtitles" }
     private var lblTranslateSvc: String { zh ? "快速翻译" : "Quick Translate" }
     private var lblOcr: String { zh ? "视觉图文识别" : "Visual OCR" }
-    private var lblScene3d: String { zh ? "3D 场景构建" : "3D Scene Builder" }
     private var lblFolderSearch: String { zh ? "文件夹检索" : "Folder Search" }
     private var lblReady: String { zh ? "就绪" : "Ready" }
     private var lblOffline: String { zh ? "离线" : "Offline" }
@@ -110,17 +106,12 @@ class StatusBarController: NSObject, NSMenuDelegate {
     private var lblStopping: String { zh ? "停止中" : "Stopping" }
     private var lblOpenMain: String { zh ? "打开主界面" : "Open Main Window" }
     private var lblOpenSpotlight: String { zh ? "打开小窗口" : "Open Mini Window" }
-    private var lblOpenScene3d: String { zh ? "3D 场景构建" : "3D Scene Builder" }
     private var lblOpenFolderSearch: String { zh ? "文件夹检索" : "Folder Search" }
     private var lblOpenMarkdown: String { zh ? "Markdown 编辑器" : "Markdown Editor" }
     private var lblTranslator: String { zh ? "快捷翻译" : "Quick Translate" }
     private var lblSubtitles: String { zh ? "实时双语字幕" : "Live Subtitles" }
     private var lblQuit: String { zh ? "退出并停止所有服务" : "Quit & Stop All Services" }
 
-    private var tipOpenScene3d: String {
-        zh ? "打开独立的 3D 场景构建窗口（打开时加载模型，关闭即释放）"
-           : "Open the standalone 3D Scene Builder window (model loads on open, released on close)"
-    }
     private var tipOpenMarkdown: String {
         zh ? "打开独立的 Markdown 编辑器窗口（编辑 / 分栏 / 浏览）"
            : "Open the standalone Markdown Editor window (edit / split / read)"
@@ -142,9 +133,6 @@ class StatusBarController: NSObject, NSMenuDelegate {
     }
     private var tipOcr: String {
         zh ? "按需加载：截图识别时启动，闲置超时自动卸载" : "On demand: starts on capture, unloads after idle timeout"
-    }
-    private var tipScene3d: String {
-        zh ? "按需加载：打开 3D 建模窗口时启动，关窗即卸载" : "On demand: starts when the 3D window opens, unloads on close"
     }
     private var tipFolderSearch: String {
         zh ? "按需加载：打开检索窗口时加载模型，关窗即卸载" : "On demand: loads the model when the search window opens, unloads on close"
@@ -227,9 +215,6 @@ class StatusBarController: NSObject, NSMenuDelegate {
         ocrStatusItem = passiveStatusItem(toolTip: tipOcr)
         menu.addItem(ocrStatusItem)
 
-        scene3dStatusItem = passiveStatusItem(toolTip: tipScene3d)
-        menu.addItem(scene3dStatusItem)
-
         folderSearchStatusItem = passiveStatusItem(toolTip: tipFolderSearch)
         menu.addItem(folderSearchStatusItem)
 
@@ -244,12 +229,6 @@ class StatusBarController: NSObject, NSMenuDelegate {
         openSpotlight.target = self
         openSpotlightItem = openSpotlight
         menu.addItem(openSpotlight)
-
-        let openScene3d = NSMenuItem(title: lblOpenScene3d, action: #selector(openScene3dWindow), keyEquivalent: "")
-        openScene3d.target = self
-        openScene3d.toolTip = tipOpenScene3d
-        scene3dWindowItem = openScene3d
-        menu.addItem(openScene3d)
 
         let openFolderSearch = NSMenuItem(title: lblOpenFolderSearch, action: #selector(openFolderSearchWindow), keyEquivalent: "")
         openFolderSearch.target = self
@@ -318,11 +297,8 @@ class StatusBarController: NSObject, NSMenuDelegate {
             self.subtitlesStatusItem?.toolTip = self.tipSubtitlesSvc
             self.translateStatusItem?.toolTip = self.tipTranslateSvc
             self.ocrStatusItem?.toolTip = self.tipOcr
-            self.scene3dStatusItem?.toolTip = self.tipScene3d
             self.openMainItem?.title = self.lblOpenMain
             self.openSpotlightItem?.title = "\(self.lblOpenSpotlight)  (⌥Space)"
-            self.scene3dWindowItem?.title = self.lblOpenScene3d
-            self.scene3dWindowItem?.toolTip = self.tipOpenScene3d
             self.folderSearchWindowItem?.title = self.lblOpenFolderSearch
             self.folderSearchWindowItem?.toolTip = self.tipOpenFolderSearch
             self.folderSearchStatusItem?.toolTip = self.tipFolderSearch
@@ -446,7 +422,9 @@ class StatusBarController: NSObject, NSMenuDelegate {
                         )
                     }
                 case .model:
-                    if self.state(forStatus: json?["status"] as? String) == .offline {
+                    let rawStatus = json?["status"] as? String
+                    let isOffline = rawStatus != "running" && rawStatus != "ready" && rawStatus != "loading" && rawStatus != "starting" && rawStatus != "start" && rawStatus != "restart"
+                    if isOffline {
                         let reason = (json?["lastActionLog"] as? String) ?? self.msgNoReason
                         self.showAlert(
                             title: self.lblModelStartFailed,
@@ -487,11 +465,6 @@ class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func openSpotlightWindow() {
         onOpenSpotlight?()
-    }
-
-    /// 独立窗口：与侧栏按钮、主窗口脚本桥走同一个 controller（重复点会聚焦已有窗口）
-    @objc private func openScene3dWindow() {
-        onOpenScene3d?()
     }
 
     @objc private func openFolderSearchWindow() {
@@ -595,164 +568,77 @@ class StatusBarController: NSObject, NSMenuDelegate {
     ///    tts/ocr 的 getStatus 里 running 为真时 status 一定是 ready）；
     ///  - 字幕没有 status 字段，全靠 loading / running / paused / allReady 四个布尔，
     ///    传空 status 后自然落到 ①③④⑤ 四档，与面板字幕卡片一一对应。
-    private func state(
-        forStatus status: String? = nil,
-        running: Bool = false,
-        loading: Bool = false,
-        loaded: Bool = false,
-        paused: Bool = false
-    ) -> ServiceState {
-        if loading {
-            return .starting
+    /// 直接解析服务端 /api/services/status 统一计算出的四态字符串（与前端 serviceState.ts 同源）。
+    private func parseServiceState(_ raw: String?) -> ServiceState {
+        switch raw {
+        case "online": return .online
+        case "starting": return .starting
+        case "standby": return .standby
+        default: return .offline
         }
-        switch status {
-        case "loading", "starting", "start", "restart":
-            return .starting
-        case "standby":
-            return .standby
-        case "running", "ready":
-            return .online
-        default:
-            break
-        }
-        // 字幕暂停只是停掉"收听"（abort ASR session、清定时器），模型与子进程、端口都还在，
-        // 所以暂停算「就绪」而不是「待命」（见 subtitle_service.pause()：不调 stopServers）。
-        if running || paused {
-            return .online
-        }
-        if loaded {
-            return .standby
-        }
-        return .offline
-    }
-
-    /// 端口字段。JSONSerialization 一般给 NSNumber，但历史/手改配置里出现过字符串形态
-    /// （面板 ASR 卡片就有 `String(port).replace(/^:/, '')` 这层容错），这里一并接受。
-    private func portValue(_ json: [String: Any]?, _ key: String) -> Int? {
-        if let number = json?[key] as? NSNumber {
-            return number.intValue
-        }
-        if let text = json?[key] as? String {
-            return Int(text.trimmingCharacters(in: CharacterSet(charactersIn: ":")))
-        }
-        return nil
     }
 
     func refreshStatuses() {
-        // 六项服务始终显示，调用同一个 state(forStatus:running:loading:loaded:paused:)
-        fetchJSON("/api/wiki/status") { [weak self] json in
+        // 单次聚合请求拉取全部 8 项受管服务状态，避免菜单关闭时每 5 秒发 8 个 HTTP GET
+        fetchJSON("/api/services/status") { [weak self] json in
             guard let self = self else { return }
-            if let enabled = json?["enabled"] as? Bool {
+
+            let wiki = json?["wiki"] as? [String: Any]
+            if let enabled = wiki?["enabled"] as? Bool {
                 self.kbEnabled = enabled
             }
             if !self.kbBusy {
-                let state = self.state(forStatus: json?["status"] as? String)
-                let port = self.portValue(json, "port").map { String($0) }
+                let state = self.parseServiceState(wiki?["state"] as? String)
+                let port = wiki?["port"] as? String
                 self.kbStatusItem.attributedTitle = self.statusLine(label: self.lblKB, view: self.view(for: state, port: port))
             }
-        }
 
-        fetchJSON("/api/model/status") { [weak self] json in
-            guard let self = self else { return }
-            if let engine = json?["activeEngine"] as? String {
+            let model = json?["model"] as? [String: Any]
+            if let engine = model?["activeEngine"] as? String {
                 self.modelEngine = engine
             }
             if !self.modelBusy {
-                let state = self.state(forStatus: json?["status"] as? String)
+                let state = self.parseServiceState(model?["state"] as? String)
                 self.modelActive = state != .offline
-                let port = self.portValue(json, "port").map { String($0) }
+                let port = model?["port"] as? String
                 self.svcStatusItem.attributedTitle = self.statusLine(label: self.lblSvc, view: self.view(for: state, port: port))
             }
-        }
 
-        // 语音输入（status: incomplete | loading | standby | ready，纯按需待命，另有 running / model.ready）
-        fetchJSON("/api/asr/status") { [weak self] json in
-            guard let self = self else { return }
-            let state = self.state(
-                forStatus: json?["status"] as? String,
-                running: json?["running"] as? Bool ?? false,
-                loaded: (json?["model"] as? [String: Any])?["ready"] as? Bool ?? (json?["modelsReady"] as? Bool ?? false)
+            let asr = json?["asr"] as? [String: Any]
+            self.asrStatusItem.attributedTitle = self.statusLine(
+                label: self.lblAsr,
+                view: self.view(for: self.parseServiceState(asr?["state"] as? String), port: asr?["port"] as? String)
             )
-            let port = self.portValue(json, "port").map { String($0) }
-            self.asrStatusItem.attributedTitle = self.statusLine(label: self.lblAsr, view: self.view(for: state, port: port))
-        }
 
-        // 语音合成（status: incomplete | loading | standby | ready，另有 running / model.ready）
-        fetchJSON("/api/tts/status") { [weak self] json in
-            guard let self = self else { return }
-            let state = self.state(
-                forStatus: json?["status"] as? String,
-                running: json?["running"] as? Bool ?? false,
-                loaded: (json?["model"] as? [String: Any])?["ready"] as? Bool ?? false
+            let tts = json?["tts"] as? [String: Any]
+            self.ttsStatusItem.attributedTitle = self.statusLine(
+                label: self.lblTts,
+                view: self.view(for: self.parseServiceState(tts?["state"] as? String), port: tts?["port"] as? String)
             )
-            let port = self.portValue(json, "port").map { String($0) }
-            self.ttsStatusItem.attributedTitle = self.statusLine(label: self.lblTts, view: self.view(for: state, port: port))
-        }
 
-        // 实时字幕（没有 status 字段：loading / running / paused / allReady，在线端口写 ASR/翻译）
-        fetchJSON("/api/subtitles/status") { [weak self] json in
-            guard let self = self else { return }
-            let state = self.state(
-                running: json?["running"] as? Bool ?? false,
-                loading: json?["loading"] as? Bool ?? false,
-                loaded: json?["allReady"] as? Bool ?? false,
-                paused: json?["paused"] as? Bool ?? false
+            let sub = json?["subtitles"] as? [String: Any]
+            self.subtitlesStatusItem.attributedTitle = self.statusLine(
+                label: self.lblSubtitlesSvc,
+                view: self.view(for: self.parseServiceState(sub?["state"] as? String), port: sub?["port"] as? String)
             )
-            let asrPort = self.portValue(json, "asrPort")
-            let port = self.portValue(json, "port")
-            let portText: String? = {
-                guard let port = port else { return nil }
-                return asrPort.map { "\($0)/\(port)" } ?? String(port)
-            }()
-            self.subtitlesStatusItem.attributedTitle = self.statusLine(label: self.lblSubtitlesSvc, view: self.view(for: state, port: portText))
-        }
 
-        // 快速翻译（端侧翻译小模型：进程存活 = 就绪，模型齐备但未驻留 = 待命）
-        fetchJSON("/api/translate/status") { [weak self] json in
-            guard let self = self else { return }
-            let quick = json?["quick"] as? [String: Any]
-            let state = self.state(
-                running: quick?["serverReady"] as? Bool ?? false,
-                loading: quick?["starting"] as? Bool ?? false,
-                loaded: quick?["modelReady"] as? Bool ?? false
+            let trans = json?["translate"] as? [String: Any]
+            self.translateStatusItem.attributedTitle = self.statusLine(
+                label: self.lblTranslateSvc,
+                view: self.view(for: self.parseServiceState(trans?["state"] as? String), port: trans?["port"] as? String)
             )
-            let port = self.portValue(quick, "port").map { String($0) }
-            self.translateStatusItem.attributedTitle = self.statusLine(label: self.lblTranslateSvc, view: self.view(for: state, port: port))
-        }
 
-        // 视觉图文识别（与 tts 同构：status + running + model.ready）
-        fetchJSON("/api/ocr/status") { [weak self] json in
-            guard let self = self else { return }
-            let state = self.state(
-                forStatus: json?["status"] as? String,
-                running: json?["running"] as? Bool ?? false,
-                loaded: (json?["model"] as? [String: Any])?["ready"] as? Bool ?? false
+            let ocr = json?["ocr"] as? [String: Any]
+            self.ocrStatusItem.attributedTitle = self.statusLine(
+                label: self.lblOcr,
+                view: self.view(for: self.parseServiceState(ocr?["state"] as? String), port: ocr?["port"] as? String)
             )
-            let port = self.portValue(json, "port").map { String($0) }
-            self.ocrStatusItem.attributedTitle = self.statusLine(label: self.lblOcr, view: self.view(for: state, port: port))
-        }
 
-        // 3D 场景构建（与 tts / ocr 同构：status + running + model.ready）
-        fetchJSON("/api/scene3d/status") { [weak self] json in
-            guard let self = self else { return }
-            let state = self.state(
-                forStatus: json?["status"] as? String,
-                running: json?["running"] as? Bool ?? false,
-                loaded: (json?["model"] as? [String: Any])?["ready"] as? Bool ?? false
+            let fs = json?["folderSearch"] as? [String: Any]
+            self.folderSearchStatusItem.attributedTitle = self.statusLine(
+                label: self.lblFolderSearch,
+                view: self.view(for: self.parseServiceState(fs?["state"] as? String), port: nil)
             )
-            let port = self.portValue(json, "port").map { String($0) }
-            self.scene3dStatusItem.attributedTitle = self.statusLine(label: self.lblScene3d, view: self.view(for: state, port: port))
-        }
-
-        // 文件夹检索（无端口，状态只有 idle / standby / running）
-        fetchJSON("/api/folder_index/model") { [weak self] json in
-            guard let self = self else { return }
-            let state = self.state(
-                forStatus: json?["status"] as? String,
-                running: json?["running"] as? Bool ?? false,
-                loaded: (json?["model"] as? [String: Any])?["ready"] as? Bool ?? false
-            )
-            self.folderSearchStatusItem.attributedTitle = self.statusLine(label: self.lblFolderSearch, view: self.view(for: state, port: nil))
         }
     }
 

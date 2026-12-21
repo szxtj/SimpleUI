@@ -30,7 +30,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var voiceOverlayController: VoiceOverlayPanelController!
     private var subtitleOverlayController: SubtitleOverlayPanelController!
     var translationPanelController: TranslationPanelController!
-    var scene3dPanelController: Scene3DPanelController!
     var markdownEditorController: MarkdownEditorPanelController!
     var folderSearchController: FolderSearchPanelController!
 
@@ -48,8 +47,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         subtitleOverlayController = SubtitleOverlayPanelController()
         translationPanelController = TranslationPanelController()
         translationPanelController.preload()
-        scene3dPanelController = Scene3DPanelController()
-        // Markdown 编辑器：无后台服务，窗口骨架与 3D 窗口一致，按需打开
+        // Markdown 编辑器：无后台服务，按需打开
         markdownEditorController = MarkdownEditorPanelController()
         folderSearchController = FolderSearchPanelController()
 
@@ -109,9 +107,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.translationPanelController.toggle()
         }
         // 独立窗口入口（与侧栏按钮同一套 controller）
-        statusBarController.onOpenScene3d = { [weak self] in
-            self?.scene3dPanelController.showAndFocus()
-        }
         statusBarController.onOpenFolderSearch = { [weak self] in
             self?.folderSearchController.show()
         }
@@ -159,7 +154,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 若字幕窗口正开着，先停止内录并关闭窗口
         subtitleOverlayController?.hide()
-        scene3dPanelController?.hide()
 
         ProcessManager.shared.stopAllServices { [weak self] in
             self?.teardownUI()
@@ -186,8 +180,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         didTeardownUI = true
         translationPanelController?.hide()
         subtitleOverlayController?.hide()
-        scene3dPanelController?.hide()
         markdownEditorController?.hide()
+        folderSearchController?.hide()
+        spotlightController?.hide()
+        voiceOverlayController?.hide()
         statusBarController?.teardown()
         HotKeyManager.shared.unregister()
         VoiceInputManager.shared.uninstall()
@@ -263,6 +259,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reloadActiveWindow() {
+        if let key = NSApp.keyWindow {
+            if key === markdownEditorController?.window {
+                markdownEditorController?.reload()
+                return
+            }
+            if key === folderSearchController?.window {
+                folderSearchController?.reload()
+                return
+            }
+        }
         mainWindowController?.reload()
     }
 

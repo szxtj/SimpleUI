@@ -25,12 +25,12 @@ fi
 PORT=1241
 PORT="${MFERENCE_PORT:-${PORT:-1241}}"
 
-# 2. 最大上下文长度 (支持: 4096, 8192, 16384, 32768, 65536, 128000)
-#    - 16384 (16K): 官方默认值，日常多轮对话与统一内存占用平衡
-#    - 32768 (32K): 推荐值，适合长文本分析
-#    - 65536 (64K) / 128000 (128K): 进阶超长上下文
-MAX_CONTEXT=16384
-MAX_CONTEXT="${MFERENCE_MAX_CONTEXT:-${MAX_CONTEXT:-16384}}"
+# 2. 最大上下文长度 (支持: 1...262144 或 max；常见档位 4096, 8192, 16384, 32768, 65536, 128000, 262144)
+#    - 32768 (32K): 推荐默认值，配合按需动态 KV 扩容兼顾长文与内存占用
+#    - 16384 (16K): 官方基础默认值
+#    - 65536 (64K) / 128000 (128K) / 262144 (256K): 进阶超长上下文
+MAX_CONTEXT=32768
+MAX_CONTEXT="${MFERENCE_MAX_CONTEXT:-${MAX_CONTEXT:-32768}}"
 
 # 3. 投机性专家预取深度 (shadow-budget, 支持 0...8)
 #    - 4: 针对 16GB~24GB Mac 统一内存的推荐预取深度
@@ -38,9 +38,9 @@ MAX_CONTEXT="${MFERENCE_MAX_CONTEXT:-${MAX_CONTEXT:-16384}}"
 SHADOW_BUDGET=4
 SHADOW_BUDGET="${MFERENCE_SHADOW_BUDGET:-${SHADOW_BUDGET:-4}}"
 
-# 4. KV 缓存复用模式 (支持: single-prefix 开启单前缀复用, off 关闭)
-PROMPT_CACHE_MODE="single-prefix"
-PROMPT_CACHE_MODE="${MFERENCE_PROMPT_CACHE_MODE:-${PROMPT_CACHE_MODE:-single-prefix}}"
+# 4. KV 缓存复用模式 (支持: multi-prefix 多分支前缀复用 [默认], single-prefix 单前缀复用, off 关闭)
+PROMPT_CACHE_MODE="multi-prefix"
+PROMPT_CACHE_MODE="${MFERENCE_PROMPT_CACHE_MODE:-${PROMPT_CACHE_MODE:-multi-prefix}}"
 
 # 5. 模型完整性校验策略 (支持: auto, full-sha256, trusted-receipt)
 VERIFY="auto"
@@ -50,9 +50,11 @@ VERIFY="${MFERENCE_VERIFY:-${VERIFY:-auto}}"
 QUEUE_LIMIT=4
 QUEUE_LIMIT="${MFERENCE_QUEUE_LIMIT:-${QUEUE_LIMIT:-4}}"
 
-# 7. Prefill Chunk 大小环境变量 (针对 16GB+ 设备加速长 prompt 吞吐)
-PREFILL_CHUNK="${MFERENCE_PREFILL_CHUNK:-2048}"
-export MFERENCE_SERVER_PREFILL_CHUNK="$PREFILL_CHUNK"
+# 7. Prefill Chunk 大小 (支持 auto, 32, 64, 128, 256, 512, 1024, 2048, 4096)
+PREFILL_CHUNK="${MFERENCE_PREFILL_CHUNK:-auto}"
+if [ "$PREFILL_CHUNK" != "auto" ]; then
+    export MFERENCE_SERVER_PREFILL_CHUNK="$PREFILL_CHUNK"
+fi
 
 # 8. 路径与本体配置 (默认指向 ~/Mference)
 DEFAULT_DIR="$HOME/Mference"
@@ -145,6 +147,7 @@ start() {
         --bind loopback \
         --max-context "$MAX_CONTEXT" \
         --prompt-cache-mode "$PROMPT_CACHE_MODE" \
+        --prefill-chunk "$PREFILL_CHUNK" \
         --shadow-budget "$SHADOW_BUDGET" \
         --verify "$VERIFY" \
         --queue-limit "$QUEUE_LIMIT" > "$LOG_FILE" 2>&1 &

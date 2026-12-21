@@ -15,7 +15,6 @@ import {
   SubtitleServiceAPI,
   TranslateServiceAPI,
   OcrServiceAPI,
-  Scene3dServiceAPI,
   FolderSearchServiceAPI,
 } from '../../services/api';
 import { AppSettingsPanel } from './AppSettingsPanel';
@@ -81,12 +80,11 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
   const [subtitlesDot, setSubtitlesDot] = useState<'online' | 'offline' | 'starting' | 'standby'>('offline');
   const [translateDot, setTranslateDot] = useState<'online' | 'offline' | 'starting' | 'standby'>('offline');
   const [ocrDot, setOcrDot] = useState<'online' | 'offline' | 'starting' | 'standby'>('offline');
-  const [scene3dDot, setScene3dDot] = useState<'online' | 'offline' | 'starting' | 'standby'>('offline');
   const [folderSearchDot, setFolderSearchDot] = useState<'online' | 'offline' | 'starting' | 'standby'>('standby');
 
   const pollServiceStatuses = useCallback(async () => {
     try {
-      const [kb, model, asr, tts, sub, trans, ocr, scene3d, folderSearch] = await Promise.all([
+      const [kb, model, asr, tts, sub, trans, ocr, folderSearch] = await Promise.all([
         WikiAPI.getStatus().catch(() => null),
         ModelServiceAPI.getStatus().catch(() => null),
         ASRServiceAPI.getStatus().catch(() => null),
@@ -94,7 +92,6 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
         SubtitleServiceAPI.getStatus().catch(() => null),
         TranslateServiceAPI.getStatus().catch(() => null),
         OcrServiceAPI.getStatus().catch(() => null),
-        Scene3dServiceAPI.getStatus().catch(() => null),
         FolderSearchServiceAPI.getStatus().catch(() => null),
       ]);
 
@@ -152,16 +149,7 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
             })
           : 'offline'
       );
-      setScene3dDot(
-        scene3d
-          ? deriveServiceState({
-              status: scene3d.status,
-              running: scene3d.running,
-              loaded: Boolean(scene3d.model?.ready),
-            })
-          : 'offline'
-      );
-      // 文件夹检索：没有常驻进程，未加载时就是 standby（不是 offline）
+      // 文件夹检索：没有常驻进程，未加载时就是 standby（与 ServicesPanel 口径一致）
       setFolderSearchDot(
         folderSearch
           ? deriveServiceState({
@@ -169,16 +157,16 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
               running: folderSearch.running,
               loaded: Boolean(folderSearch.model?.ready),
             })
-          : 'offline'
+          : 'standby'
       );
     } catch {}
   }, []);
 
   useEffect(() => {
     if (!isOpen) return;
+    // 打开瞬间拉一次初值；后续由常驻挂载的 ServicesPanel 统一轮询并经 onStatusChange 回推，
+    // 避免双组件同时每 3 秒重复打全部 8 个接口
     pollServiceStatuses();
-    const interval = setInterval(pollServiceStatuses, 3000);
-    return () => clearInterval(interval);
   }, [isOpen, pollServiceStatuses]);
 
   const handleServiceStatusUpdate = useCallback(
@@ -190,7 +178,6 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
       subtitles?: ServiceState;
       translate?: ServiceState;
       ocr?: ServiceState;
-      scene3d?: ServiceState;
       folderSearch?: ServiceState;
     }) => {
       if (statuses.kb) setKbDot(statuses.kb);
@@ -200,7 +187,6 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
       if (statuses.subtitles) setSubtitlesDot(statuses.subtitles);
       if (statuses.translate) setTranslateDot(statuses.translate);
       if (statuses.ocr) setOcrDot(statuses.ocr);
-      if (statuses.scene3d) setScene3dDot(statuses.scene3d);
       if (statuses.folderSearch) setFolderSearchDot(statuses.folderSearch);
     },
     []
@@ -393,22 +379,7 @@ export const UnifiedSettingsModal: React.FC<UnifiedSettingsModalProps> = ({
               <span className={`w-2 h-2 rounded-full flex-shrink-0 ${SERVICE_STATE_CARD_DOT_CLASS[ocrDot]}`} />
             </button>
 
-            {/* 8. 3D 场景构建 */}
-            <button
-              type="button"
-              data-tab-id="svc-scene3d"
-              onClick={() => setActiveTab('svc-scene3d')}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-colors cursor-pointer text-left ${
-                activeTab === 'svc-scene3d'
-                  ? 'bg-black/5 dark:bg-white/10 text-zinc-900 dark:text-white font-semibold'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-              }`}
-            >
-              <span className="truncate mr-2">{t('scene3dWindowTitle')}</span>
-              <span className={`w-2 h-2 rounded-full flex-shrink-0 ${SERVICE_STATE_CARD_DOT_CLASS[scene3dDot]}`} />
-            </button>
-
-            {/* 9. 文件夹快速检索 */}
+            {/* 8. 文件夹快速检索 */}
             <button
               type="button"
               data-tab-id="svc-folder-search"

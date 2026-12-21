@@ -100,12 +100,25 @@ const DETAIL_BASE_PARAMS = {
     repetition_penalty: 1.0,
     max_tokens: 8192,
   },
+  'maple-mlx': {
+    temperature: 0.7,
+    top_p: 0.9,
+    max_tokens: 4096,
+  },
+  'qwen-qa': {
+    temperature: 0.7,
+    top_p: 0.8,
+    top_k: 20,
+    max_tokens: 4096,
+  },
 };
 
 /** 基础模型服务各引擎的请求模型名（与前端默认值一致） */
 const BASE_MODEL_IDS = {
   'turbo-fieldfare': 'gemma-4-26b-a4b-it',
   mference: 'qwen3.6-35b-a3b',
+  'maple-mlx': 'default_model',
+  'qwen-qa': 'Qwen3.5-9B-MLX-4bit',
 };
 
 export const DEFAULT_TRANSLATE_CONFIG = {

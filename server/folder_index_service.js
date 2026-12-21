@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { folderIndex } from './folder_index/engine.js';
 import { embedService } from './embed_service.js';
+import { sendJson as sendJsonUtil, readJsonBody } from './service_utils.js';
 
 /**
  * 文件夹快速检索服务（/api/folder_index/*）。
@@ -62,6 +63,15 @@ class FolderIndexService {
     }
   }
 
+  shutdownForce() {
+    this.stopWatch();
+    try {
+      embedService.shutdownForce();
+    } catch {
+      // 强制兜底尽力而为
+    }
+  }
+
   init() {
     // 上次进程被强杀时可能有半条记录，这里把全部索引回滚到水位线（顺带修好磁盘）
     try {
@@ -86,18 +96,8 @@ class FolderIndexService {
       return;
     }
 
-    const sendJson = (code, obj) => {
-      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify(obj));
-    };
-    const readBody = () => new Promise((resolve) => {
-      if (req.method !== 'POST') return resolve({});
-      let raw = '';
-      req.on('data', (c) => { raw += c; if (raw.length > 1e6) req.destroy(); });
-      req.on('end', () => {
-        try { resolve(raw ? JSON.parse(raw) : {}); } catch { resolve({}); }
-      });
-    });
+    const sendJson = (code, obj) => sendJsonUtil(res, code, obj);
+    const readBody = () => readJsonBody(req, 1e6);
 
     try {
       const body = await readBody();

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { stopSystemTts } from './systemTts';
 
 /**
  * 全局唯一的朗读播放器（单例）。
@@ -102,6 +103,7 @@ function ensureAudio(): HTMLAudioElement {
 /** 播放指定音轨（若正在播别的会先切过去）。durationHint 来自索引，避免首帧 0:00/0:00。 */
 export function playAudio(url: string, durationHint = 0) {
   if (!url) return;
+  stopSystemTts();
   const el = ensureAudio();
   if (state.url !== url) {
     el.src = url;

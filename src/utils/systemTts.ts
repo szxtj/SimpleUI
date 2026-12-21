@@ -1,3 +1,5 @@
+import { pauseAudio } from './audioPlayer';
+
 /**
  * 系统语音朗读（Web Speech API）的健壮封装。
  *
@@ -127,6 +129,8 @@ export function speakSystemTts(text: string, handlers: SystemTtsHandlers = {}): 
   }
 
   primeSystemVoices();
+  // 与 Qwen3-TTS 播放器互斥，避免双路同时出声
+  pauseAudio();
   // 先停掉上一段并清理它的看门狗，避免新旧两次朗读的定时器叠加
   currentCleanup?.();
   currentCleanup = null;

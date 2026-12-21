@@ -7,7 +7,6 @@ import { performance } from 'perf_hooks';
 import { wikiService, onRagStageChange } from './wiki_service.js';
 import { lookupRequest, noteForwardedRequest, noteChatForward } from './ttf_log.js';
 import { ttfService } from './ttf_service.js';
-import { scene3dService } from './scene3d_service.js';
 import { mediaService } from './media_service.js';
 
 const HOME = os.homedir();
@@ -119,61 +118,6 @@ export function generateSessionTitle(text, hasImages = false, fallbackTitle = '�
   return fallbackTitle;
 }
 
-// ============================================================================
-// 3D 场景构建（kind=scene3d）会话支持
-// ============================================================================
-
-/** 3D 会话的 kind 归一化：历史数据（无 kind 字段）一律视为普通对话 */
-export function sessionKind(s) {
-  return s?.kind === 'scene3d' ? 'scene3d' : 'chat';
-}
-
-// 模型被系统提示词钉死只引用 cdnjs 的这一个 Three.js URL（训练分布即如此），
-// 因此离线化是**常量字符串替换**，不是正则抽取：URL 对不上就原样保留。
-const SCENE3D_CDN_URL = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js';
-const SCENE3D_LOCAL_URL = '/api/scene3d/vendor/three.module.min.js';
-
-/**
- * 从模型回复中提取场景 HTML 文档（结构级提取，非语义抽取）。
- *
- * 模型的回复通常是「解释散文 + ```html 围栏代码」或「直接以 <!DOCTYPE html> 开头」，
- * 偶尔散文在前 —— 散文混进 iframe 会渲染成场景上方的杂质文字。提取优先级：
- *   1. 成对的 ```html 围栏块（任意位置，取最后一个完整围栏 —— 散文可能引用反引号）
- *   2. 无围栏时，取 <!DOCTYPE html / <html 起、</html> 止的文档范围
- *   3. 都没有 → 原样返回（纯 HTML 片段的场景）
- */
-function stripHtmlFence(raw) {
-  if (!raw) return '';
-  const text = String(raw).trim();
-
-  const fenceRe = /```(?:html)?\s*\n([\s\S]*?)\n?```/g;
-  let lastFence = null;
-  let m;
-  while ((m = fenceRe.exec(text)) !== null) {
-    if (m[1] && m[1].trim()) lastFence = m[1].trim();
-  }
-  if (lastFence) return lastFence;
-
-  const docStart = text.search(/<!DOCTYPE html|<html[\s>]/i);
-  if (docStart >= 0) {
-    const docEnd = text.toLowerCase().lastIndexOf('</html>');
-    if (docEnd > docStart) return text.slice(docStart, docEnd + '</html>'.length).trim();
-    return text.slice(docStart).trim();
-  }
-
-  return text;
-}
-
-/**
- * turn 结束时把模型的文本产物转成可直接放进沙箱 iframe 的场景 HTML：
- * 剥围栏 + cdnjs→本地常量重写。内容为空返回 null（纯思考无代码的场景）。
- */
-export function buildSceneHtml(rawContent) {
-  const html = stripHtmlFence(rawContent);
-  if (!html) return null;
-  return html.split(SCENE3D_CDN_URL).join(SCENE3D_LOCAL_URL);
-}
-
 export function deriveSessionTitleFromMessages(messages, fallbackTitle = '新对话') {
   if (!Array.isArray(messages)) return fallbackTitle;
   const firstUser = messages.find((m) => m && m.role === 'user');
@@ -276,12 +220,11 @@ class SessionService {
     return fullCandidate;
   }
 
-  createNewSessionObject(title = '新对话', kind = 'chat') {
+  createNewSessionObject(title = '新对话') {
     const now = Date.now();
     return {
       id: 'session-' + now + '-' + Math.random().toString(36).substring(2, 7),
       title: title || '新对话',
-      kind: sessionKind({ kind }),
       messages: [],
       createdAt: now,
       updatedAt: now,
@@ -456,7 +399,8 @@ class SessionService {
       const raw = fs.readFileSync(SESSIONS_FILE, 'utf-8');
       const parsed = JSON.parse(raw);
       const rawList = Array.isArray(parsed) ? parsed : (parsed?.sessions || []);
-      const sanitized = this.sanitizeLoadedSessions(rawList);
+      const chatOnlyList = rawList.filter((s) => s?.kind !== 'scene3d');
+      const sanitized = this.sanitizeLoadedSessions(chatOnlyList);
       this.normalizeSessionImages(sanitized);
       // Normalize the order once on load: older builds left a chat in its old slot
       // when it received new messages, so the persisted array may be out of recency order.
@@ -607,12 +551,9 @@ class SessionService {
   // Session CRUD & Window Focus Operations
   // ==========================================================================
 
-  getOrCreateEmptySession(title = '新对话', origin = 'MAIN', kind = 'chat') {
-    const normKind = sessionKind({ kind });
-    // 空会话复用必须**同 kind**：普通对话的空会话绝不能被 3D 窗口拿去用（反之亦然），
-    // 否则第一句 3D 提问会发进主窗口的历史列表里。
+  getOrCreateEmptySession(title = '新对话', origin = 'MAIN') {
     const existingEmpty = this.sessions.find(
-      (s) => (!s.messages || s.messages.length === 0) && sessionKind(s) === normKind && !this.activeTurns.has(s.id)
+      (s) => (!s.messages || s.messages.length === 0) && !this.activeTurns.has(s.id)
     );
     if (existingEmpty) {
       if (origin === 'MAIN') {
@@ -623,7 +564,7 @@ class SessionService {
       return { session: existingEmpty, isNew: false };
     }
 
-    const newSession = this.createNewSessionObject(title, normKind);
+    const newSession = this.createNewSessionObject(title);
     this.sessions.unshift(newSession);
     if (origin === 'MAIN' || !this.mainSessionId) {
       this.mainSessionId = newSession.id;
@@ -658,7 +599,7 @@ class SessionService {
     return updated;
   }
 
-  deleteSession(sessionId, defaultTitle = '新对话', kind = 'chat') {
+  deleteSession(sessionId, defaultTitle = '新对话') {
     if (this.activeTurns.has(sessionId)) {
       this.abortTurn(sessionId);
     }
@@ -677,17 +618,11 @@ class SessionService {
 
     this.sessions = this.sessions.filter((s) => s.id !== sessionId);
     if (this.sessions.length === 0) {
-      // 补位空会话必须继承被删会话的 kind：3D 窗口删掉最后一个会话后，
-      // 列表里要出现的是 scene3d 空会话，而不是混进一个普通对话。
-      const kindSource = target?.kind === 'scene3d' ? 'scene3d' : kind;
-      const fresh = this.createNewSessionObject(defaultTitle, kindSource);
+      const fresh = this.createNewSessionObject(defaultTitle);
       this.sessions = [fresh];
       this.mainSessionId = fresh.id;
     } else if (this.mainSessionId === sessionId) {
-      // 主窗口指针回退必须优先落在普通对话上，绝不能因为列表第一个是 3D 会话
-      // 就把主窗口带到 scene3d 会话里。
-      const chatFallback = this.sessions.find((s) => sessionKind(s) === 'chat');
-      this.mainSessionId = (chatFallback || this.sessions[0]).id;
+      this.mainSessionId = this.sessions[0].id;
     }
 
     this.flushSync();
@@ -761,11 +696,6 @@ class SessionService {
         // ignore
       }
       this.activeTurns.delete(sessionId);
-    }
-    // 3D 会话：中止也算一次输出结束，进入闲置卸载计时
-    {
-      const s = this.sessions.find((x) => x.id === sessionId);
-      if (s && sessionKind(s) === 'scene3d') scene3dService.endUse();
     }
 
     const sIdx = this.sessions.findIndex((s) => s.id === sessionId);
@@ -860,13 +790,10 @@ class SessionService {
     }
 
     const isDeepSeek = settings.apiProvider === 'deepseek';
-    // 3D 场景会话：思考恒开（模型按 thinking 轨迹训练）、知识库永不介入
-    const isScene3d = sessionKind(targetSession) === 'scene3d';
-    const sessionEnableThinking = isScene3d ? true : (targetSession.enableThinking ?? settings.enableThinking ?? false);
+    const sessionEnableThinking = targetSession.enableThinking ?? settings.enableThinking ?? false;
     // DeepSeek 与本地模型同样可用知识库：检索规划由当前 chat model 担任（见 executeTurnPipeline 的 chatModelRef）
-    const sessionEnableWiki = isScene3d ? false : (targetSession.enableWikiSearch ?? settings.enableWikiSearch ?? false);
+    const sessionEnableWiki = targetSession.enableWikiSearch ?? settings.enableWikiSearch ?? false;
     const shouldRunWiki =
-      !isScene3d &&
       wikiService.enabled &&
       sessionEnableWiki &&
       wikiService.isOnline &&
@@ -958,39 +885,6 @@ class SessionService {
     });
 
     // Execute RAG + LLM Streaming asynchronously in background
-    // 3D 会话且当前模型是「单图 → GLB」（Idol）：不走 chat completions，直接找 3D 服务出图。
-    if (isScene3d && scene3dService.selectedModel().kind === 'image') {
-      if (currentImages.length === 0) {
-        this.finalizeScene3dImageTurn(sessionId, assistantMessageId, {
-          error:
-            lang === 'en'
-              ? 'This model turns one photo into a 3D model — attach an image first.'
-              : '这个模型是「单图 → 3D 模型」，请先附上一张图片。',
-        });
-        return {
-          ok: true,
-          sessionId,
-          messageId: assistantMessageId,
-          session: this.sessions.find((s) => s.id === sessionId) || updatedSession,
-        };
-      }
-      this.runScene3dImageTurn({
-        sessionId,
-        assistantMessageId,
-        images: currentImages,
-        lang,
-        signal: abortController.signal,
-      }).catch((err) => {
-        console.error('[Session] 3D 单图生成未捕获错误:', err);
-      });
-      return {
-        ok: true,
-        sessionId,
-        messageId: assistantMessageId,
-        session: this.sessions.find((s) => s.id === sessionId) || updatedSession,
-      };
-    }
-
     this.executeTurnPipeline({
       sessionId,
       assistantMessageId,
@@ -1221,96 +1115,6 @@ class SessionService {
     });
   }
 
-  // ==========================================================================
-  // 3D 会话 · 单图 → GLB（Idol / mlx-serve）
-  //
-  // 与代码生成（llama-server 流式吐 Three.js HTML）完全不同的通路：
-  //   一张图 → POST /v1/3d/generations → GLB 落盘 → 消息里只存 URL。
-  // 事件仍走同一套 SSE：结束时广播 turn-finished，前端组件无需感知差别。
-  // ==========================================================================
-
-  /** 统一收尾（成功/失败/中止）：关闭阶段、清 pending、广播 turn-finished */
-  finalizeScene3dImageTurn(sessionId, messageId, patch = {}) {
-    const tEnd = Date.now();
-    let finalMsg = null;
-    this.updateMessageInSession(sessionId, messageId, (m) => {
-      const stages = (m.stages || []).map((st) =>
-        st.endedAt === undefined
-          ? { ...st, endedAt: tEnd, durationMs: Math.max(0, tEnd - st.startedAt) }
-          : st
-      );
-      finalMsg = { ...m, isThinking: false, pending: false, stages, ...patch };
-      delete finalMsg.stage;
-      return finalMsg;
-    });
-
-    const session = this.sessions.find((s) => s.id === sessionId);
-    const contextUsed = session?.contextUsed ?? 0;
-    this.activeTurns.delete(sessionId);
-    this.flushSync();
-    this.broadcast('turn-finished', {
-      sessionId,
-      messageId,
-      message: finalMsg,
-      contextUsed,
-      calibrationFactors: this.calibrationFactors,
-    });
-    return finalMsg;
-  }
-
-  /** 把服务层错误码翻成人话（内存不足要让用户看到具体数字，而不是 swap 到底） */
-  describeScene3dImageError(err, lang = 'zh') {
-    const raw = (err?.message || '').trim();
-    const code = err?.code || '';
-    const en = lang === 'en';
-    if (code === 'OUT_OF_MEMORY' || /not enough free memory|out_of_memory/i.test(raw)) {
-      return en
-        ? `Not enough free memory for this model (~4.3 GB resident + headroom). Quit some apps and retry. ${raw}`
-        : `内存不足：该模型常驻约 4.3 GB，加上预热余量需要约 5.8 GB 可用内存。请先退出几个占用内存的应用再重试。${raw}`;
-    }
-    if (code === 'IMAGE_REQUIRED' || raw === 'IMAGE_REQUIRED') {
-      return en ? 'Attach an image first.' : '请先附上一张图片。';
-    }
-    if (code === 'MODEL_MISSING' || code === 'MODEL_NOT_READY') {
-      return en
-        ? 'Model files are not ready yet. Check the download progress in Settings → 3D Scene Builder.'
-        : '模型文件还没就绪，可在 设置 → 3D 场景构建 里查看下载进度。';
-    }
-    if (code === 'RUNTIME_MISSING') {
-      return en ? 'The bundled runtime is missing.' : '内置运行时缺失。';
-    }
-    if (raw === 'aborted' || raw === 'AbortError') {
-      return en ? 'Aborted.' : '已中止。';
-    }
-    return raw || (en ? 'Generation failed' : '生成失败');
-  }
-
-  async runScene3dImageTurn({ sessionId, assistantMessageId, images, lang, signal }) {
-    let usedService = false;
-    try {
-      if (signal.aborted) throw new Error('aborted');
-      // 拉起（缺模型会先等下载）+ 阻塞到权重进内存；内存不足在这里抛 OUT_OF_MEMORY
-      await scene3dService.beginUse();
-      usedService = true;
-
-      const result = await scene3dService.generateFromImage({ image: images[0], signal });
-      if (signal.aborted) throw new Error('aborted');
-
-      this.finalizeScene3dImageTurn(sessionId, assistantMessageId, {
-        content: '',
-        scene: { glb: result.url, bytes: result.bytes, steps: result.steps, gaussians: result.gaussians },
-        metrics: { totalTokens: 0, completionTokens: 0, renderMs: result.ms },
-      });
-    } catch (err) {
-      console.warn('[Session] 3D 单图生成失败:', err.message);
-      this.finalizeScene3dImageTurn(sessionId, assistantMessageId, {
-        error: this.describeScene3dImageError(err, lang),
-      });
-    } finally {
-      if (usedService) scene3dService.endUse();
-    }
-  }
-
   async streamFromEngine({
     sessionId,
     assistantMessageId,
@@ -1327,7 +1131,6 @@ class SessionService {
     const failTurn = (errMsg) => {
       if (signal.aborted) return;
       this.activeTurns.delete(sessionId);
-      if (isScene3dTurn) scene3dService.endUse();
       const tEnd = Date.now();
       const closedStages = stages.map((st) =>
         st.endedAt === undefined
@@ -1365,22 +1168,6 @@ class SessionService {
         calibrationFactors: this.calibrationFactors,
       });
     };
-
-    // 3D 场景构建：消息发出后才拉起模型（此前是开窗即加载）。
-    // beginUse 阻塞到 llama-server 就绪（模型缺失会先自动补下载）；
-    // 生成结束（成功/失败/中止）时在各个 activeTurns.delete 出口调 endUse，
-    // 3 分钟无后续生成即卸载模型。
-    const isScene3dTurn = sessionKind(this.sessions.find((x) => x.id === sessionId)) === 'scene3d';
-    if (isScene3dTurn) {
-      try {
-        await scene3dService.beginUse();
-      } catch (err) {
-        console.warn('[Session] 3D 模型加载失败:', err.message);
-        scene3dService.endUse();
-        failTurn(`3D 模型加载失败（${err.message}）。可在设置 → 3D 场景构建中查看下载进度。`);
-        return;
-      }
-    }
 
     if (isDeepSeek && !settings.deepseekApiKey?.trim()) {
       failTurn('请在设置中配置 DeepSeek API Key');
@@ -1865,14 +1652,6 @@ class SessionService {
         : st
     );
 
-    // 3D 场景会话：把文本产物固化为可渲染的场景 HTML（剥围栏 + cdnjs→本地常量重写）。
-    // content 本身保持原样入库（多轮编辑时模型需要看到与训练分布一致的原始 HTML）。
-    const turnSession = this.sessions.find((s) => s.id === sessionId);
-    const sceneHtml =
-      turnSession && sessionKind(turnSession) === 'scene3d'
-        ? buildSceneHtml(accumulatedContent)
-        : null;
-
     let finalMessage = null;
     this.updateMessageInSession(sessionId, assistantMessageId, (m) => {
       finalMessage = {
@@ -1885,7 +1664,6 @@ class SessionService {
         stages: closedStages,
         citations: foundCitations.length > 0 ? foundCitations : m.citations,
         metrics,
-        ...(sceneHtml ? { scene: { html: sceneHtml } } : {}),
       };
       delete finalMessage.stage;
       return finalMessage;
@@ -1897,7 +1675,6 @@ class SessionService {
     }
 
     this.activeTurns.delete(sessionId);
-    if (isScene3dTurn) scene3dService.endUse();
     this.flushSync();
 
     this.broadcast('turn-finished', {

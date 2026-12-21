@@ -27,7 +27,6 @@ import { SpotlightView } from './components/SpotlightView';
 import { SelectionSpeak } from './components/SelectionSpeak';
 import { VoiceOverlay } from './components/VoiceOverlay';
 import { SubtitleOverlay } from './components/SubtitleOverlay';
-import { Scene3DWindow } from './components/scene3d/Scene3DWindow';
 import { MarkdownEditorWindow } from './components/markdown/MarkdownEditorWindow';
 import { FolderSearchWindow } from './components/folderSearch/FolderSearchWindow';
 import { SidePanel } from './components/SidePanel';
@@ -173,9 +172,6 @@ export const App: React.FC = () => {
     window.location.hash === '#/subtitles' ||
     window.location.search.includes('mode=subtitles');
 
-  // 3D 场景构建独立窗口（原生 Scene3DPanelController 承载的独立窗口）
-  const isScene3dWindow = window.location.hash === '#/scene3d';
-
   // Markdown 编辑器独立窗口（原生 MarkdownEditorPanelController 承载的独立窗口）
   const isMarkdownWindow = window.location.hash === '#/markdown';
 
@@ -205,14 +201,6 @@ export const App: React.FC = () => {
     return (
       <I18nProvider preference={settings.language}>
         <FolderSearchWindow />
-      </I18nProvider>
-    );
-  }
-
-  if (isScene3dWindow) {
-    return (
-      <I18nProvider preference={settings.language}>
-        <Scene3DWindow />
       </I18nProvider>
     );
   }
@@ -257,7 +245,6 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     generatingSessionIds,
     isGenerating,
     liveStreamingTokens,
-    lastMetrics,
     selectSession,
     createOrReuseEmptySession,
     updateSessionMeta,
@@ -372,16 +359,6 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     beginLayoutTransition('right');
     panel.toggleVisible();
   }, [beginLayoutTransition, panel]);
-
-  /** 打开 3D 场景构建独立窗口：原生桥优先（NSPanel），无桥环境（浏览器验证）回退同窗口 hash 跳转 */
-  const openScene3dWindow = useCallback(() => {
-    const bridge = (window as any).webkit?.messageHandlers?.openScene3D;
-    if (bridge) {
-      bridge.postMessage({});
-      return;
-    }
-    window.location.hash = '#/scene3d';
-  }, []);
 
   /** 打开文件夹检索独立窗口：有原生桥走桥，无桥环境（浏览器验证）回退 hash 路由 */
   const openFolderSearchWindow = useCallback(() => {
@@ -522,8 +499,13 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
             const looksLikePath = typeof activeModel === 'string' && activeModel.startsWith('/');
             if (!looksLikePath && activeModel && activeModel !== settings.modelId && !models.includes(settings.modelId)) {
               setSettings((prev) => {
-                const nextLocal = { ...(prev.localConfig || DEFAULT_LOCAL_CONFIG), modelId: activeModel };
-                const updated = { ...prev, modelId: activeModel, localConfig: nextLocal };
+                const p = prev.apiProvider;
+                const updated: AppSettings = { ...prev, modelId: activeModel };
+                if (p === 'mference' && prev.mferenceConfig) updated.mferenceConfig = { ...prev.mferenceConfig, modelId: activeModel };
+                else if (p === 'maple' && prev.mapleConfig) updated.mapleConfig = { ...prev.mapleConfig, modelId: activeModel };
+                else if (p === 'qwen-qa' && prev.qwenQaConfig) updated.qwenQaConfig = { ...prev.qwenQaConfig, modelId: activeModel };
+                else if (p === 'custom' && prev.customConfig) updated.customConfig = { ...prev.customConfig, modelId: activeModel };
+                else updated.ttfConfig = { ...(prev.ttfConfig || prev.localConfig || DEFAULT_LOCAL_CONFIG), modelId: activeModel };
                 saveSettings(updated);
                 return updated;
               });
@@ -573,12 +555,6 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     const wikiTimer = setInterval(checkWiki, interval);
     return () => clearInterval(wikiTimer);
   }, [showStartupOverlay]);
-
-  // Notify native macOS wrapper to disable TitleBarDragView when a modal is open
-  useEffect(() => {
-    // @ts-expect-error WebKit bridge
-    window.webkit?.messageHandlers?.setModalOpen?.postMessage?.(isSettingsOpen);
-  }, [isSettingsOpen]);
 
   // Notify native macOS wrapper about sidebar open state for titlebar drag hit-testing
   useEffect(() => {
@@ -763,7 +739,6 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
             setSettingsTab('general');
             setIsSettingsOpen(true);
           }}
-          onOpenScene3d={openScene3dWindow}
           onOpenFolderSearch={openFolderSearchWindow}
           onOpenMarkdownEditor={openMarkdownEditorWindow}
           isOpen={isSidebarOpen}
@@ -807,20 +782,19 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
               setSettings(updated);
               saveSettings(updated);
             } else {
-              const nextLocal = { ...(settings.localConfig || DEFAULT_LOCAL_CONFIG), modelId: m };
-              const updated = {
-                ...settings,
-                modelId: m,
-                localConfig: nextLocal,
-              };
+              const p = settings.apiProvider;
+              const updated: AppSettings = { ...settings, modelId: m };
+              if (p === 'mference' && settings.mferenceConfig) updated.mferenceConfig = { ...settings.mferenceConfig, modelId: m };
+              else if (p === 'maple' && settings.mapleConfig) updated.mapleConfig = { ...settings.mapleConfig, modelId: m };
+              else if (p === 'qwen-qa' && settings.qwenQaConfig) updated.qwenQaConfig = { ...settings.qwenQaConfig, modelId: m };
+              else if (p === 'custom' && settings.customConfig) updated.customConfig = { ...settings.customConfig, modelId: m };
+              else updated.ttfConfig = { ...(settings.ttfConfig || settings.localConfig || DEFAULT_LOCAL_CONFIG), modelId: m };
               setSettings(updated);
               saveSettings(updated);
             }
           }}
           visionReady={healthInfo.vision === 'ready'}
           serviceOnline={healthInfo.online}
-          lastMetrics={lastMetrics}
-          onOpenSettings={() => setIsSettingsOpen(true)}
           isSidebarOpen={isSidebarOpen}
           onToggleSidebar={toggleLeftSidebar}
           resizing={panelResizing}

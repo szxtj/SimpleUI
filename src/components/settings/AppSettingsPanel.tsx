@@ -20,7 +20,6 @@ import {
 } from '../../services/storage';
 import { resolveLanguage, translations, Language, TranslationKeys } from '../../i18n';
 import {
-  RotateCcw,
   AppWindow,
   SlidersHorizontal,
   ChevronDown,
@@ -34,6 +33,7 @@ import {
   Brain,
   Trash2,
 } from 'lucide-react';
+import { CardResetButton } from './services/shared';
 import { getMediaStats, openMediaDir, triggerMediaGC, MediaStorageStats } from '../../services/mediaCleanup';
 import { SettingsTabId } from './types';
 
@@ -86,7 +86,9 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
     ...(settings?.qwenQaConfig || {}),
   }));
 
-  const [qwenQaStopInput, setQwenQaStopInput] = useState('');
+  const [qwenQaStopInput, setQwenQaStopInput] = useState<string>(() =>
+    (settings?.qwenQaConfig?.stopStrings || []).join(', ')
+  );
 
   const [customConfig, setCustomConfig] = useState<CustomProviderConfig>(() => ({
     ...DEFAULT_CUSTOM_CONFIG,
@@ -146,12 +148,15 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
     setLanguage(settings.language || 'system');
     setSpotlightResetMinutes(settings.spotlightResetMinutes ?? 15);
     setTtfConfig({ ...DEFAULT_TTF_CONFIG, ...(settings.ttfConfig || settings.localConfig || {}) });
+    setTtfStopInput(((settings.ttfConfig || settings.localConfig || DEFAULT_TTF_CONFIG).stopStrings || []).join(', '));
     setMferenceConfig({ ...DEFAULT_MFERENCE_CONFIG, ...(settings.mferenceConfig || {}) });
+    setMferenceStopInput(((settings.mferenceConfig || DEFAULT_MFERENCE_CONFIG).stopStrings || []).join(', '));
     setMapleConfig({ ...DEFAULT_MAPLE_CONFIG, ...(settings.mapleConfig || {}) });
     setQwenQaConfig({ ...DEFAULT_QWEN_QA_CONFIG, ...(settings.qwenQaConfig || {}) });
     setQwenQaStopInput(((settings.qwenQaConfig || DEFAULT_QWEN_QA_CONFIG).stopStrings || []).join(', '));
     setCustomConfig({ ...DEFAULT_CUSTOM_CONFIG, ...(settings.customConfig || {}) });
     setDeepseekConfig((prev) => ({ ...DEFAULT_DEEPSEEK_CONFIG, ...(settings.deepseekConfig || {}), apiKey: prev.apiKey || settings.deepseekConfig?.apiKey || '' }));
+    setDeepseekStopInput(((settings.deepseekConfig || DEFAULT_DEEPSEEK_CONFIG).stopStrings || []).join(', '));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
@@ -201,16 +206,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
   };
 
   const cardResetButton = (onClick: () => void) => (
-    <div className="mt-3 flex">
-      <button
-        type="button"
-        onClick={onClick}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-zinc-500 dark:text-[#8c929f] hover:text-zinc-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-[#2b2d35] transition-colors cursor-pointer"
-      >
-        <RotateCcw className="w-3.5 h-3.5" />
-        <span>{t('restoreDefaults')}</span>
-      </button>
-    </div>
+    <CardResetButton onClick={onClick} t={t} />
   );
 
   const handleAppCardReset = () => {
@@ -257,14 +253,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const storedApiKey = typeof localStorage !== 'undefined' ? localStorage.getItem('tff_deepseek_api_key_v1') || '' : '';
-    const cleanApiKey = (deepseekConfig.apiKey.trim() || storedApiKey).trim();
-
-    if (cleanApiKey && typeof localStorage !== 'undefined') {
-      try {
-        localStorage.setItem('tff_deepseek_api_key_v1', cleanApiKey);
-      } catch {}
-    }
+    const cleanApiKey = deepseekConfig.apiKey.trim();
 
     const finalTtf: TtfProviderConfig = {
       ...ttfConfig,
@@ -1754,7 +1743,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
                       {t('maxContextLabel')}
                     </label>
                     <select
-                      value={mferenceConfig.maxContext ?? 16384}
+                      value={mferenceConfig.maxContext ?? 32768}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setMferenceConfig({ ...mferenceConfig, maxContext: val, maxTokens: Math.floor(val / 2) });
@@ -1762,10 +1751,11 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
                       className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-[#1f2328] dark:text-[#e2e5eb] focus:border-amber-500 focus:outline-none cursor-pointer"
                     >
                       <option value={8192}>8,192 (8K)</option>
-                      <option value={16384}>{t('contextOption16kDefault')}</option>
-                      <option value={32768}>32,768 (32K)</option>
+                      <option value={16384}>16,384 (16K)</option>
+                      <option value={32768}>{t('contextOption32kDefault')}</option>
                       <option value={65536}>65,536 (64K)</option>
                       <option value={128000}>128,000 (128K)</option>
+                      <option value={262144}>262,144 (256K)</option>
                     </select>
                   </div>
                 </div>
@@ -1941,7 +1931,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
                           <input
                             type="text"
                             readOnly
-                            value={`${mferenceConfig.maxTokens || Math.floor((mferenceConfig.maxContext || 16384) / 2)} tokens (${Math.round((mferenceConfig.maxTokens || Math.floor((mferenceConfig.maxContext || 16384) / 2)) / 1024)}K)`}
+                            value={`${mferenceConfig.maxTokens || Math.floor((mferenceConfig.maxContext || 32768) / 2)} tokens (${Math.round((mferenceConfig.maxTokens || Math.floor((mferenceConfig.maxContext || 32768) / 2)) / 1024)}K)`}
                             className="w-full bg-zinc-100 dark:bg-[#18191c] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-zinc-600 dark:text-[#abb0bc] cursor-not-allowed font-mono select-none"
                           />
                         </div>

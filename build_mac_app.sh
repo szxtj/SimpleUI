@@ -44,7 +44,6 @@ APP_NAME="SimpleUI"
 BUNDLE_NAME="SimpleUI.app"
 BUILD_DIR="$PROJECT_ROOT/build"
 APP_DIR="$BUILD_DIR/$BUNDLE_NAME"
-CONTENTS_DIR="$APP_DIR"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -89,7 +88,6 @@ swiftc -O \
     mac_app/src/VoiceInputManager.swift \
     mac_app/src/VoiceOverlayPanelController.swift \
     mac_app/src/SubtitleOverlayPanelController.swift \
-    mac_app/src/Scene3DPanelController.swift \
     mac_app/src/MarkdownEditorPanelController.swift \
     mac_app/src/FolderSearchPanelController.swift \
     mac_app/src/MarkdownContentBridge.swift \
@@ -150,120 +148,32 @@ fi
 safe_remove "bin/subtitle_stream_asr"
 safe_remove "$RESOURCES_DIR/bin/subtitle_stream_asr"
 
-# 随包分发字幕第 3 级神经机器翻译所需的 llama-server 运行时（自包含，ggml 后端静态链接）。
-#
-# 唯一来源是仓库内 bin/llama3d 的官方构建：libggml-cpu / libggml-metal / libggml-blas 都直接
-# 链接进 llama-server（otool -L 可见），下面的自包含复制器能完整收集。
-# 明确不接受 homebrew / 用户级目录等 GGML_BACKEND_DL 构建：那类构建的后端是运行时 dlopen 的
-# .so 插件，otool 看不到，复制出来必然缺后端，模型加载即 "no backends are loaded"（2026-11 踩过）。
+# 随包分发字幕第 3 级神经机器翻译所需的自包含 llama-server 运行时（bin/llama/bin + bin/llama/lib，
+# 所有 ggml 后端库均直接链接并重定位为 @loader_path/../lib/...）。
 ensure_llama_runtime() {
-  local SRC_BIN="bin/llama3d/llama-server"
   local RUNTIME="bin/llama"
-  local STAGE="bin/.llama_runtime_stage"
+  local BIN="$RUNTIME/bin/llama-server"
 
-  if [ ! -x "$SRC_BIN" ]; then
-    echo "✗ 缺少 llama-server 源构建：$SRC_BIN —— 翻译运行时无法自包含，打包终止" >&2
+  if [ ! -x "$BIN" ]; then
+    echo "✗ 缺少自包含翻译运行时：$BIN —— 打包终止" >&2
     exit 1
   fi
 
-  # 每次打包都重建：不沿用上一次的产物，杜绝残缺运行时被跳过检查后带进包里
-  echo "  · 正在构建自包含的翻译 llama-server 运行时 → $RUNTIME/"
-  safe_remove "$STAGE"
-  mkdir -p "$STAGE/bin" "$STAGE/lib"
-
-  python3 - "$SRC_BIN" "$STAGE" <<'PYEOF'
-import os, sys, shutil, subprocess
-
-src_bin = os.path.realpath(sys.argv[1])
-src_dir = os.path.dirname(src_bin)
-dest_root = os.path.abspath(sys.argv[2])
-dest_bin_dir = os.path.join(dest_root, "bin")
-dest_lib_dir = os.path.join(dest_root, "lib")
-
-dest_bin = os.path.join(dest_bin_dir, "llama-server")
-shutil.copy2(src_bin, dest_bin)
-os.chmod(dest_bin, 0o755)
-
-def get_deps(binary_path):
-    out = subprocess.check_output(["otool", "-L", binary_path], text=True)
-    deps = []
-    for line in out.splitlines()[1:]:
-        line = line.strip()
-        if not line:
-            continue
-        dep = line.split(" (compatibility ")[0].strip()
-        if dep.startswith("/System/") or dep.startswith("/usr/lib/"):
-            continue
-        deps.append(dep)
-    return deps
-
-# 依赖只在「源运行时自己的目录」里解析，不设任何额外搜索路径：
-# 解析不到就是真缺库，立刻失败，绝不静默跳过。
-missing = []
-queue = [(dest_bin, src_dir)]
-visited = set()
-
-while queue:
-    target, origin_dir = queue.pop(0)
-    if target in visited:
-        continue
-    visited.add(target)
-    is_exe = (target == dest_bin)
-
-    for dep in get_deps(target):
-        base_name = os.path.basename(dep)
-        if dep.startswith("@"):
-            cand = os.path.join(origin_dir, base_name)
-            real_src = os.path.realpath(cand) if os.path.exists(cand) else None
-        else:
-            real_src = os.path.realpath(dep) if os.path.exists(dep) else None
-        if not real_src:
-            missing.append((os.path.basename(target), dep))
-            continue
-
-        dst_lib = os.path.join(dest_lib_dir, base_name)
-        if not os.path.exists(dst_lib):
-            shutil.copy2(real_src, dst_lib)
-            os.chmod(dst_lib, 0o755)
-            queue.append((dst_lib, os.path.dirname(real_src)))
-
-        new_ref = f"@loader_path/../lib/{base_name}" if is_exe else f"@loader_path/{base_name}"
-        if dep != new_ref:
-            subprocess.run(["install_name_tool", "-change", dep, new_ref, target], check=True)
-
-    if not is_exe:
-        subprocess.run(["install_name_tool", "-id", f"@loader_path/{os.path.basename(target)}", target], check=True)
-
-if missing:
-    for owner, dep in missing:
-        print(f"✗ {owner} 依赖无法解析：{dep}", file=sys.stderr)
-    sys.exit(1)
-
-for f in os.listdir(dest_lib_dir):
-    fp = os.path.join(dest_lib_dir, f)
-    if os.path.isfile(fp):
-        subprocess.run(["codesign", "--force", "--sign", "-", fp], check=True)
-subprocess.run(["codesign", "--force", "--sign", "-", dest_bin], check=True)
-PYEOF
-
   # 验收 1：后端库必须齐——缺任何一个，模型加载都会失败
-  if ! ls "$STAGE"/lib/libggml-cpu*.dylib >/dev/null 2>&1 || ! ls "$STAGE"/lib/libggml-metal*.dylib >/dev/null 2>&1; then
-    echo "✗ 自包含运行时缺 ggml 后端库（libggml-cpu / libggml-metal），实际内容：" >&2
-    ls "$STAGE"/lib >&2
+  if ! ls "$RUNTIME"/lib/libggml-cpu*.dylib >/dev/null 2>&1 || ! ls "$RUNTIME"/lib/libggml-metal*.dylib >/dev/null 2>&1; then
+    echo "✗ 自包含翻译运行时缺 ggml 后端库（libggml-cpu / libggml-metal），实际内容：" >&2
+    ls "$RUNTIME"/lib >&2
     exit 1
   fi
 
   # 验收 2：二进制必须真的加载后端并枚举出 Metal 设备
   local DEVICES
-  DEVICES="$("$STAGE/bin/llama-server" --list-devices 2>&1 || true)"
+  DEVICES="$("$BIN" --list-devices 2>&1 || true)"
   if ! printf '%s' "$DEVICES" | grep -q 'MTL'; then
     echo "✗ 翻译运行时后端未就绪，--list-devices 未列出 Metal 设备：" >&2
     printf '%s\n' "$DEVICES" >&2
     exit 1
   fi
-
-  safe_remove "$RUNTIME"
-  mv "$STAGE" "$RUNTIME"
 
   # 打包态复验：复制过程若有丢失，在这里终止，而不是等用户点翻译才报错
   mkdir -p "$RESOURCES_DIR/llama"
@@ -279,43 +189,6 @@ PYEOF
   echo "  -> 已打包自包含翻译运行时 (llama-server): $(du -sh "$RUNTIME" | cut -f1)，后端设备: $(printf '%s' "$PACKED_DEVICES" | grep MTL | head -1)"
 }
 ensure_llama_runtime
-
-# 3D 场景构建服务专用 llama.cpp 运行时（官方 b12040+，支持 qwen35 架构与 mmproj）。
-# 平铺 dylib（rpath=@loader_path）。bin/llama（翻译）重建时取自同一份源构建，
-# 但两者物理隔离：翻译侧是自包含 bin/+lib/ 布局，3D 侧保持原样平铺，互不影响。
-ensure_llama3d_runtime() {
-  if [ -d "bin/llama3d" ] && [ -x "bin/llama3d/llama-server" ]; then
-    mkdir -p "$RESOURCES_DIR/llama3d"
-    copy_item "bin/llama3d/." "$RESOURCES_DIR/llama3d/"
-    chmod +x "$RESOURCES_DIR/llama3d/llama-server" 2>/dev/null || true
-    echo "  -> 已打包 3D 场景构建运行时 (llama-server qwen35): $(du -sh bin/llama3d | cut -f1)"
-  else
-    echo "  ⚠ 未找到 3D 场景构建运行时：请确认 bin/llama3d 存在"
-  fi
-}
-ensure_llama3d_runtime
-
-# 3D 场景构建「单图 → GLB」模型的运行时：mlx-serve（MIT，Zig 原生二进制）。
-# 主程序 + lib/（libmlx / libllama / mlx.metallib）必须整体进包，dylib 走 @loader_path。
-# 二进制 minos = 26.2，macOS 更老的系统上这个模型不可用（见 README 的系统要求）。
-ensure_mlxserve_runtime() {
-  # 运行时不入库（301MB，单文件超 GitHub 上限），缺了先按固定 tag 拉一次
-  if [ ! -x "bin/mlxserve/mlx-serve" ]; then
-    echo "  · 未找到 mlx-serve 运行时，自动准备..."
-    ./scripts/sync_mlxserve.sh || true
-  fi
-
-  if [ -d "bin/mlxserve" ] && [ -x "bin/mlxserve/mlx-serve" ]; then
-    mkdir -p "$RESOURCES_DIR/mlxserve"
-    copy_item "bin/mlxserve/." "$RESOURCES_DIR/mlxserve/"
-    chmod +x "$RESOURCES_DIR/mlxserve/mlx-serve" 2>/dev/null || true
-    echo "  -> 已打包 3D 单图模型运行时 (mlx-serve): $(du -sh bin/mlxserve | cut -f1)"
-  else
-    echo "  ⚠ 未找到 mlx-serve 运行时：bin/mlxserve/ 缺失，Idol 模型将不可用"
-    echo "     手动执行：./scripts/sync_mlxserve.sh"
-  fi
-}
-ensure_mlxserve_runtime
 
 # 语音识别与字幕服务共用的 audio.cpp 原生引擎运行时（不随包打包大模型，由面板按需下载）
 ensure_audiocpp_runtime() {
@@ -548,7 +421,7 @@ SERVER_DEPS="$SERVER_DEPS sharp @img/colour @img/sharp-darwin-arm64 @img/sharp-l
 mkdir -p "$RESOURCES_DIR/node_modules"
 for dep in $SERVER_DEPS; do
     case "$dep" in
-        adm-zip|global-agent) continue ;;
+        adm-zip|global-agent|onnxruntime-web|@types/node|undici-types|type-fest) continue ;;
     esac
     if [ -d "node_modules/$dep" ]; then
         mkdir -p "$(dirname "$RESOURCES_DIR/node_modules/$dep")"
@@ -585,6 +458,18 @@ if [ -d "$ORT_BIN" ]; then
     fi
   fi
   echo "  -> 已裁剪 ONNX Runtime 平台二进制: $(du -sh "$RESOURCES_DIR/node_modules/onnxruntime-node" | cut -f1)"
+fi
+
+# 裁剪 tokenizers 的跨平台原生二进制，只保留 darwin-arm64（节省 ~60MB）
+TOK_DIR="$RESOURCES_DIR/node_modules/tokenizers"
+if [ -d "$TOK_DIR" ]; then
+  for f in "$TOK_DIR"/tokenizers.*.node; do
+    case "$f" in
+      *tokenizers.darwin-arm64.node) ;;
+      *) [ -e "$f" ] && safe_remove "$f" ;;
+    esac
+  done
+  echo "  -> 已裁剪 tokenizers 平台二进制: $(du -sh "$TOK_DIR" | cut -f1)"
 fi
 
 # Windows/WebAssembly 的 sharp 变体（本机用不到）

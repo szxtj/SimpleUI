@@ -10,6 +10,7 @@
     "prepare:pyodide": "node scripts/prepare_pyodide.js",
     "build": "tsc -b && vite build",
     "test": "node --experimental-strip-types scripts/test_markdown_pipeline.js",
+    "test:backend": "node scripts/test_backend_core.mjs",
     "preview": "vite preview",
     "start": "node server/proxy.js",
     "build:app": "./build_mac_app.sh",
@@ -19,14 +20,12 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
-    "clsx": "^2.1.1",
     "katex": "^0.16.21",
     "lucide-react": "^1.16.0",
     "mathml2omml": "^0.5.0",
     "mermaid": "^12.2.0",
     "node-html-parser": "^9.0.4",
     "opencc-js": "^1.4.2",
-    "pyodide": "^314.0.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^9.0.3",
@@ -36,7 +35,6 @@
     "remark-gfm": "^4.0.0",
     "remark-math": "^6.0.0",
     "sharp": "^0.35.5",
-    "tailwind-merge": "^3.0.2",
     "tokenizers": "^0.23.2"
   },
   "devDependencies": {
@@ -47,6 +45,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.5.3",
+    "pyodide": "^314.0.7",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.7.3",
     "vite": "^6.2.1"

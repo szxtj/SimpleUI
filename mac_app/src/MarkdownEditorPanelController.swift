@@ -4,7 +4,7 @@ import WebKit
 
 /// Markdown 编辑器独立窗口：承载 `http://127.0.0.1:31235/#/markdown`。
 ///
-/// 与 3D 场景窗口同属「开放式顶栏」一类（内容画到窗口顶边、标题栏透明），
+/// 与主窗口同属「开放式顶栏」一类（内容画到窗口顶边、标题栏透明），
 /// 但没有后台模型服务，因此**不需要** ensure / release 那一套生命周期：
 /// WebView 常驻（关窗只 orderOut），重开窗口免冷加载，编辑中的内容也不会丢。
 ///
@@ -15,7 +15,7 @@ final class MarkdownEditorWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// 顶部 52pt 拖拽带：与主窗口 / 3D 窗口同一套做法 —— 窗口内容伸到标题栏下方
+/// 顶部 52pt 拖拽带：与主窗口同一套做法 —— 窗口内容伸到标题栏下方
 /// （`.fullSizeContentView`），顶部这一条由本视图接管，可拖动整窗、双击切换标准尺寸。
 ///
 /// `hitTest` 让两块区域穿透：
@@ -107,7 +107,8 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
     private var webView: WKWebView?
     private var dragView: MarkdownTitleBarDragView?
     private var webReady = false
-    /// 尺寸遮罩 + 双击缩放（与主窗口、3D 窗口共用，见 WindowResizeChrome）
+    private var navRetryCount = 0
+    /// 尺寸遮罩 + 双击缩放（与主窗口共用，见 WindowResizeChrome）
     private var resizeChrome: WindowResizeChrome?
     /// 全屏下关窗先退全屏（与主窗口同一套处理，见 FullscreenAwareCloser）
     private var fullscreenCloser: FullscreenAwareCloser?
@@ -115,7 +116,12 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
     /// 图片预览与保存、划选翻译）。少了它，预览里的这些按钮会静默降级或直接不显示。
     private var markdownBridge: MarkdownContentBridge?
 
+    var window: NSWindow? { panel }
     var isVisible: Bool { panel?.isVisible ?? false }
+
+    func reload() {
+        webView?.reload()
+    }
 
     // MARK: - 开窗
 
@@ -175,19 +181,13 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
         return p
     }
 
+    func applyTheme(isDark: Bool) {
+        panel?.backgroundColor = appWindowBackgroundColor(isDark: isDark)
+        resizeChrome?.setIsDarkMode(isDark)
+    }
+
     private static func windowBackgroundColor() -> NSColor {
-        let isDark: Bool = {
-            if let stored = UserDefaults.standard.object(forKey: "simpleui_is_dark") as? Bool {
-                return stored
-            }
-            if let match = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
-                return match == .darkAqua
-            }
-            return false
-        }()
-        return isDark
-            ? NSColor(red: 24/255.0, green: 25/255.0, blue: 28/255.0, alpha: 1.0)
-            : NSColor(red: 248/255.0, green: 249/255.0, blue: 251/255.0, alpha: 1.0)
+        return appWindowBackgroundColor()
     }
 
     /// 顶部 52pt 拖拽带（与前端预留的 52px 留白带等高，保证盖住的都是非交互区域）
@@ -207,7 +207,7 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
 
     private func makeWebView(in panel: MarkdownEditorWindow, config: WKWebViewConfiguration) -> WKWebView {
         let userContent = WKUserContentController()
-        userContent.add(self, name: "mdEditor")
+        userContent.add(WeakScriptMessageHandler(self), name: "mdEditor")
         // 预览区渲染的是同一个 MarkdownRenderer，它依赖的原生能力必须一并注册
         markdownBridge = MarkdownContentBridge.attach(to: userContent, hostWindow: panel)
         config.userContentController = userContent
@@ -218,6 +218,12 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
         // 没有它，网页里 <input type="file"> 的 click() 会静默无响应
         wv.uiDelegate = self
         panel.contentView?.addSubview(wv)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(onVoiceInsertText(_:)),
+            name: VoiceInputManager.insertTextNotification,
+            object: nil
+        )
         webView = wv
         return wv
     }
@@ -228,9 +234,10 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
     }
 
     private func center(_ p: NSWindow) {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { NSPointInRect(mouse, $0.frame) })
-            ?? NSScreen.main ?? NSScreen.screens[0]
+        guard let screen = safeScreenForMouse() else {
+            p.center()
+            return
+        }
         let visible = screen.visibleFrame
         let origin = NSPoint(
             x: visible.midX - p.frame.width / 2,
@@ -517,51 +524,57 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // 全屏下直接收窗会留下整面黑屏：先退全屏，收完再重新走一遍关窗流程
-        if fullscreenCloser?.handleCloseRequest() == true { return false }
         // 保存流程进行中：忽略重复关闭（落盘成功后页面会回传 closeNow）
         if awaitingSaveBeforeClose { return false }
 
-        if !sender.isDocumentEdited {
-            sender.orderOut(nil)
-            return false
+        // 先检查未保存更改，避免全屏关窗时 FullscreenAwareCloser 退全屏后直接 orderOut 绕过提示
+        if sender.isDocumentEdited {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = AppLocale.isZh ? "要保存更改吗？" : "Save changes?"
+            alert.informativeText = AppLocale.isZh
+                ? "关闭窗口前，是否将当前内容保存到文件？"
+                : "Do you want to save the current content before closing?"
+            alert.addButton(withTitle: AppLocale.isZh ? "保存" : "Save")
+            alert.addButton(withTitle: AppLocale.isZh ? "不保存" : "Don't Save")
+            alert.addButton(withTitle: AppLocale.isZh ? "取消" : "Cancel")
+
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                // 「保存」可能是弹出另存为面板，落盘完成后由页面回传 closeNow
+                awaitingSaveBeforeClose = true
+                webView?.evaluateJavaScript(
+                    "window.__mdRequestSaveClose && window.__mdRequestSaveClose();"
+                ) { _, _ in }
+                return false
+            case .alertSecondButtonReturn:
+                sender.isDocumentEdited = false
+                if fullscreenCloser?.handleCloseRequest() == true { return false }
+                sender.orderOut(nil)
+                return false
+            default:
+                return false
+            }
         }
 
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = AppLocale.isZh ? "要保存更改吗？" : "Save changes?"
-        alert.informativeText = AppLocale.isZh
-            ? "关闭窗口前，是否将当前内容保存到文件？"
-            : "Do you want to save the current content before closing?"
-        alert.addButton(withTitle: AppLocale.isZh ? "保存" : "Save")
-        alert.addButton(withTitle: AppLocale.isZh ? "不保存" : "Don't Save")
-        alert.addButton(withTitle: AppLocale.isZh ? "取消" : "Cancel")
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            // 「保存」可能是弹出另存为面板，落盘完成后由页面回传 closeNow
-            awaitingSaveBeforeClose = true
-            webView?.evaluateJavaScript(
-                "window.__mdRequestSaveClose && window.__mdRequestSaveClose();"
-            ) { _, _ in }
-            return false
-        case .alertSecondButtonReturn:
-            sender.isDocumentEdited = false
-            sender.orderOut(nil)
-            return false
-        default:
-            return false
-        }
+        // 全屏下直接收窗会留下整面黑屏：先退全屏，收完再收窗
+        if fullscreenCloser?.handleCloseRequest() == true { return false }
+        sender.orderOut(nil)
+        return false
     }
 
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webReady = true
+        navRetryCount = 0
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        guard shouldRetryProvisionalNavigation(error, attempt: navRetryCount) else { return }
+        navRetryCount += 1
+        let delay = min(2.0, 0.8 * Double(navRetryCount))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.loadContent()
         }
     }
@@ -575,8 +588,24 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
         openPanel.canChooseDirectories = false
         openPanel.allowsMultipleSelection = parameters.allowsMultipleSelection
         openPanel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText, .plainText]
-        openPanel.beginSheetModal(for: webView.window!) { response in
-            completionHandler(response == .OK ? openPanel.urls : nil)
+        if let win = webView.window {
+            openPanel.beginSheetModal(for: win) { response in
+                completionHandler(response == .OK ? openPanel.urls : nil)
+            }
+        } else {
+            openPanel.begin { response in
+                completionHandler(response == .OK ? openPanel.urls : nil)
+            }
+        }
+    }
+
+    @objc private func onVoiceInsertText(_ note: Notification) {
+        guard let text = note.object as? String, !text.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.panel?.isKeyWindow == true else { return }
+            guard let data = try? JSONSerialization.data(withJSONObject: ["t": text]),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.webView?.evaluateJavaScript("window.__insertVoiceText && window.__insertVoiceText((\(json)).t)") { _, _ in }
         }
     }
 

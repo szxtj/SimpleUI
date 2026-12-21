@@ -8,6 +8,7 @@ class ProcessManager {
     private var process: Process?
     private var port: Int { ProcessManager.serverPort }
     private(set) var isRunning = false
+    private var didSweepOnShutdown = false
 
     /// 退出清理的总预算；超时后不再等待（会尝试硬杀自己拉起的代理与所有受管子进程）
     private let shutdownTimeout: TimeInterval = 8.0
@@ -24,6 +25,7 @@ class ProcessManager {
         "/tmp/turbo_fieldfare_server.pid",
         "/tmp/mference_server.pid",
         "/tmp/maple_mlx_server.pid",
+        "/tmp/qwen_qa_server.pid",
         "/tmp/simpleui_kiwix.pid",
         "/tmp/simpleui_audiocpp.pid",
         "/tmp/simpleui_subtitle_audiocpp.pid",
@@ -32,8 +34,7 @@ class ProcessManager {
         "/tmp/simpleui_translate_quick.pid",
         "/tmp/simpleui_tts.pid",
         "/tmp/simpleui_ocr.pid",
-        "/tmp/simpleui_scene3d.pid",
-        "/tmp/simpleui_scene3d_idol.pid"
+        "/tmp/simpleui_embed_worker.pid"
     ]
 
     /// 启动入口：先检测并彻底清理任何上次残留的旧代理、旧模型与孤儿进程，再拉起全新服务，杜绝模块版本不一致
@@ -128,9 +129,9 @@ class ProcessManager {
         pkill -f "ocr_server.py" 2>/dev/null || true
         pkill -x "TurboFieldfareServer" 2>/dev/null || true
         pkill -x "MferenceServer" 2>/dev/null || true
-        // Maple 用 `-m mlx_lm.server`，Qwen 3.5 9B 用 `-m mlx_lm server`（空格形式），
-        // 一条正则同时覆盖两者，避免退出后残留一个 6GB 的模型进程
-        pkill -f "mlx_lm[. ]server" 2>/dev/null || true
+        # Maple uses -m mlx_lm.server, Qwen 3.5 9B uses -m mlx_vlm.server (and legacy mlx_lm server)
+        pkill -f "mlx_(lm|vlm)[. ]server" 2>/dev/null || true
+        pkill -f "embed_worker.js" 2>/dev/null || true
         pkill -x "kiwix-serve" 2>/dev/null || true
         pkill -f "server/proxy.js" 2>/dev/null || true
         lsof -ti:\(port) | xargs kill -9 2>/dev/null || true
@@ -395,7 +396,10 @@ class ProcessManager {
         process = nil
         isRunning = false
         // 代理退出后执行一次原生层兜底清扫，确保字幕模型与所有受管子进程 100% 终止
-        forceSweepResidualProcesses()
+        if !didSweepOnShutdown {
+            didSweepOnShutdown = true
+            forceSweepResidualProcesses()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + watchdogGrace) { completion() }
     }
 
@@ -405,6 +409,9 @@ class ProcessManager {
             proc.terminate()
             process = nil
         }
-        forceSweepResidualProcesses()
+        if !didSweepOnShutdown {
+            didSweepOnShutdown = true
+            forceSweepResidualProcesses()
+        }
     }
 }

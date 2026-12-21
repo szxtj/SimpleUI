@@ -22,6 +22,7 @@ class VoiceOverlayPanelController: NSWindowController, WKScriptMessageHandler, W
     private static let bottomInset: CGFloat = 12
 
     private var webView: WKWebView!
+    private var navRetryCount = 0
     private var webReady = false
     /// 最近一次状态（webView 尚未就绪时暂存，就绪后补发）
     private var pendingPayload: [String: Any] = ["state": VoiceInputState.idle.rawValue, "level": 0]
@@ -61,7 +62,7 @@ class VoiceOverlayPanelController: NSWindowController, WKScriptMessageHandler, W
         guard let panel = window else { return }
         let config = WKWebViewConfiguration()
         let userContent = WKUserContentController()
-        userContent.add(self, name: "voiceOverlay")
+        userContent.add(WeakScriptMessageHandler(self), name: "voiceOverlay")
         config.userContentController = userContent
 
         webView = WKWebView(frame: panel.contentView?.bounds ?? .zero, configuration: config)
@@ -78,9 +79,8 @@ class VoiceOverlayPanelController: NSWindowController, WKScriptMessageHandler, W
 
     // MARK: - 定位与显隐
 
-    private func currentScreen() -> NSScreen {
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first(where: { NSPointInRect(mouse, $0.frame) }) ?? NSScreen.main ?? NSScreen.screens[0]
+    private func currentScreen() -> NSScreen? {
+        return safeScreenForMouse()
     }
 
     private func bottomCenterFrame(on screen: NSScreen) -> NSRect {
@@ -95,7 +95,9 @@ class VoiceOverlayPanelController: NSWindowController, WKScriptMessageHandler, W
         guard let panel = window else { return }
         autoHideWorkItem?.cancel()
         autoHideWorkItem = nil
-        panel.setFrame(bottomCenterFrame(on: currentScreen()), display: true)
+        if let screen = currentScreen() {
+            panel.setFrame(bottomCenterFrame(on: screen), display: true)
+        }
         panel.orderFrontRegardless()
     }
 
@@ -165,12 +167,16 @@ class VoiceOverlayPanelController: NSWindowController, WKScriptMessageHandler, W
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navRetryCount = 0
         // 页面装载完成后再补发一次（didFinish 早于 React 挂载时靠 ready 消息兜底）
         pushState()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard shouldRetryProvisionalNavigation(error, attempt: navRetryCount) else { return }
+        navRetryCount += 1
+        let delay = min(2.0, 0.5 * Double(navRetryCount))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.loadContent()
         }
     }

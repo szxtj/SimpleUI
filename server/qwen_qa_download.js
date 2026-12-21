@@ -238,6 +238,14 @@ export class QwenQaModelDownloader {
       let written = 0;
       const baseDone = this.state.downloadedBytes;
 
+      const cleanupPart = () => {
+        try {
+          if (fs.existsSync(part)) fs.unlinkSync(part);
+        } catch (e) {
+          /* ignore */
+        }
+      };
+
       res.on('data', (chunk) => {
         written += chunk.length;
         this.state.downloadedBytes = baseDone + written;
@@ -249,21 +257,24 @@ export class QwenQaModelDownloader {
             this.state.speedBps > 0 ? Math.round(remain / this.state.speedBps) : null;
         }
       });
-      res.on('error', reject);
-      out.on('error', reject);
+      res.on('error', (err) => { cleanupPart(); reject(err); });
+      out.on('error', (err) => { cleanupPart(); reject(err); });
       out.on('finish', () => {
         if (this._cancel) {
-          try {
-            fs.unlinkSync(part);
-          } catch (e) {
-            /* ignore */
-          }
+          cleanupPart();
           reject(new Error('cancelled'));
+          return;
+        }
+        // 校验服务器声明的 Content-Length，防止半截响应被落盘为正式文件
+        if (total > 0 && written !== total) {
+          cleanupPart();
+          reject(new Error(`${name}: incomplete transfer (${written}/${total} bytes)`));
           return;
         }
         try {
           fs.renameSync(part, dest);
         } catch (e) {
+          cleanupPart();
           reject(e);
           return;
         }
@@ -298,6 +309,21 @@ export class QwenQaModelDownloader {
       this.state.fileCount = names.length;
       this.state.phase = 'downloading';
 
+      // 读取旧清单用于校验已存在文件是否完整；未在清单中登记或大小不符的一律重下
+      const prevBytes = new Map();
+      try {
+        if (fs.existsSync(this.manifestFile)) {
+          const prev = JSON.parse(fs.readFileSync(this.manifestFile, 'utf8'));
+          if (Array.isArray(prev?.files)) {
+            for (const f of prev.files) {
+              if (f?.name && Number(f.bytes) > 0) prevBytes.set(f.name, Number(f.bytes));
+            }
+          }
+        }
+      } catch (e) {
+        /* ignore corrupt manifest */
+      }
+
       // 先写清单骨架（字节数边下边补），下完再落最终版
       const manifest = { repo: QWEN_QA_REPO, endpoint: this.endpoint, files: [] };
       let totalBytes = 0;
@@ -308,9 +334,16 @@ export class QwenQaModelDownloader {
         this.state.currentFile = name;
         this.state.fileIndex = i + 1;
 
-        // 已存在的文件不必再发 HEAD，直接按本地大小记账
-        const localSize = fileSize(path.join(this.modelDir, name));
-        if (localSize > 0) {
+        const filePath = path.join(this.modelDir, name);
+        const partPath = `${filePath}.part`;
+        if (fs.existsSync(partPath)) {
+          try { fs.unlinkSync(partPath); } catch (e) { /* ignore */ }
+        }
+
+        // 仅当旧清单记录了该文件且本地大小完全一致时才跳过，避免把截断的半成品永久标记为就绪
+        const localSize = fileSize(filePath);
+        const verifiedSize = prevBytes.get(name) || 0;
+        if (localSize > 0 && verifiedSize > 0 && localSize === verifiedSize) {
           manifest.files.push({ name, bytes: localSize });
           totalBytes += localSize;
           this.state.downloadedBytes += localSize;
@@ -318,10 +351,11 @@ export class QwenQaModelDownloader {
         }
 
         await this.downloadOne(name, 0);
-        const bytes = fileSize(path.join(this.modelDir, name));
+        const bytes = fileSize(filePath);
         manifest.files.push({ name, bytes });
         totalBytes += bytes;
-        this.state.totalBytes = Math.max(totalBytes, this.state.downloadedBytes);
+        // 循环期间保留预估总体积 QWEN_QA_TOTAL_BYTES，避免下完首个小文件后进度瞬间跳到 100%
+        this.state.totalBytes = Math.max(QWEN_QA_TOTAL_BYTES, totalBytes, this.state.downloadedBytes);
       }
 
       manifest.totalBytes = totalBytes;

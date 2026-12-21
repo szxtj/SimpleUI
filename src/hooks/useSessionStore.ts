@@ -12,13 +12,6 @@ import { applyServerSettings, notifySettingsUpdate, syncSettingsFromServer } fro
 
 export type WindowRole = 'MAIN' | 'SPOTLIGHT';
 
-/**
- * 主窗口 / Spotlight 浮窗只承载普通对话。3D 场景构建（kind === 'scene3d'）的会话
- * 由 useScene3dStore 在独立窗口中独占消费，这里必须整体排除——否则 3D 会话会混进
- * 主窗口的会话列表，`mainSessionId` 回退也可能落到 3D 会话上。
- */
-const isChatSession = (s: ChatSession) => s?.kind !== 'scene3d';
-
 interface ServerSnapshot {
   sessions: ChatSession[];
   mainSessionId: string | null;
@@ -108,7 +101,7 @@ export function useSessionStore(
         applyServerSettings(snap.settings);
         notifySettingsUpdate();
       }
-      const visibleSessions = snap.sessions.filter(isChatSession);
+      const visibleSessions = snap.sessions;
       sessionsRef.current = visibleSessions;
       setSessions(visibleSessions);
       setGeneratingSessionIds(snap.generatingSessionIds || []);
@@ -219,8 +212,6 @@ export function useSessionStore(
             moveToTop?: boolean;
           } = JSON.parse(e.data);
           if (!data?.session) return;
-          // 3D 会话由 useScene3dStore 独占消费，这里直接忽略
-          if (!isChatSession(data.session)) return;
 
           const prev = sessionsRef.current;
           const idx = prev.findIndex((s) => s.id === data.session.id);
@@ -250,7 +241,7 @@ export function useSessionStore(
           } = JSON.parse(e.data);
           if (!data || !Array.isArray(data.sessions)) return;
 
-          const visibleDeleted = data.sessions.filter(isChatSession);
+          const visibleDeleted = data.sessions;
           sessionsRef.current = visibleDeleted;
           flushSessionsCommitNow();
           setGeneratingSessionIds((prev) => prev.filter((id) => id !== data.sessionId));

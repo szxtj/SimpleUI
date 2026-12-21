@@ -114,9 +114,8 @@ public class OCRManager: NSObject {
         self.progressIndicator = spinner
     }
 
-    private func currentScreen() -> NSScreen {
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first(where: { NSPointInRect(mouse, $0.frame) }) ?? NSScreen.main ?? NSScreen.screens[0]
+    private func currentScreen() -> NSScreen? {
+        return safeScreenForMouse()
     }
 
     private func bottomCenterFrame(on screen: NSScreen) -> NSRect {
@@ -185,7 +184,9 @@ public class OCRManager: NSObject {
             scheduleAutoHide(after: 3.0)
         }
 
-        panel.setFrame(bottomCenterFrame(on: currentScreen()), display: true)
+        if let screen = currentScreen() {
+            panel.setFrame(bottomCenterFrame(on: screen), display: true)
+        }
         panel.orderFrontRegardless()
     }
 

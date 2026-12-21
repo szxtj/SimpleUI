@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
-import { ApiProvider, ChatMessage, TurnMetrics } from '../types/chat';
+import { ApiProvider, ChatMessage } from '../types/chat';
 import { supportsVision } from '../utils/providerCapabilities';
 import { useI18n } from '../i18n';
 import { useChatFontSize } from '../hooks/useChatFontSize';
@@ -44,8 +44,6 @@ interface ChatViewProps {
   onSelectModel: (model: string) => void;
   visionReady: boolean;
   serviceOnline?: boolean;
-  lastMetrics?: TurnMetrics;
-  onOpenSettings?: () => void;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
   /** 正在拖拽右侧面板宽度：整列冻结（不重排、不重渲染）+ 盖遮罩并显示中部宽度 */

@@ -24,6 +24,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
 
     private var webView: WKWebView!
     private var webReady = false
+    private var navRetryCount = 0
     /// 关窗卸载的核对批次号：每次开/关窗自增，旧的核对链看到编号变了就自行放弃，
     /// 避免「关→立刻开」时上一次的补发 /stop 把刚加载起来的新会话杀掉。
     private var stopVerifyToken = 0
@@ -89,7 +90,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         guard let panel = window else { return }
         let config = WKWebViewConfiguration()
         let userContent = WKUserContentController()
-        userContent.add(self, name: "subtitleOverlay")
+        userContent.add(WeakScriptMessageHandler(self), name: "subtitleOverlay")
         config.userContentController = userContent
 
         webView = WKWebView(frame: panel.contentView?.bounds ?? .zero, configuration: config)
@@ -143,12 +144,11 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
 
     // MARK: - 屏幕边界与 2+2 / 3+3 / 4+4 量化尺寸计算
 
-    private func activeScreen() -> NSScreen {
+    private func activeScreen() -> NSScreen? {
         if let panel = window, let s = panel.screen {
             return s
         }
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first(where: { NSPointInRect(mouse, $0.frame) }) ?? NSScreen.main ?? NSScreen.screens[0]
+        return safeScreenForMouse()
     }
 
     /// 计算当前所在屏幕允许的最大行数档位（锁死最大高度 <= 当前屏幕高度的 2/3，最小行数档位 = 2 即 2+2 行）
@@ -187,7 +187,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
     /// 根据当前字号排版参数与档位，自适应调整窗体尺寸并严格限制在当前屏幕范围内
     private func applyQuantizedFrame(targetPairs: Int, customWidth: CGFloat? = nil, anchorTop: Bool = false, animate: Bool = false) {
         guard let panel = window else { return }
-        let screen = activeScreen()
+        guard let screen = activeScreen() else { return }
         let sFrame = screen.frame
         let maxW = sFrame.width
         let minW = min(Self.minPanelWidth, maxW)
@@ -238,7 +238,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         if !webReady {
             loadContent()
         }
-        let screen = activeScreen()
+        guard let screen = activeScreen() else { return }
         if !isVisible {
             currentLinePairs = 2
             panel.setFrame(bottomCenterFrame(on: screen), display: true)
@@ -587,7 +587,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
                   let dw = dict["dw"] as? Double,
                   let dh = dict["dh"] as? Double {
             if let panel = self.window {
-                let screen = activeScreen()
+                guard let screen = activeScreen() else { return }
                 let maxW = screen.frame.width
                 let minW = min(Self.minPanelWidth, maxW)
                 let newW = max(minW, min(maxW, panel.frame.size.width + CGFloat(dw)))
@@ -604,10 +604,14 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webReady = true
+        navRetryCount = 0
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        guard shouldRetryProvisionalNavigation(error, attempt: navRetryCount) else { return }
+        navRetryCount += 1
+        let delay = min(2.0, 0.8 * Double(navRetryCount))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.loadContent()
         }
     }

@@ -4,6 +4,7 @@ import https from 'https';
 import os from 'os';
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
+import { HF_SOURCES, writePidFile, clearPidFile, readPidFile, dirSize } from './service_utils.js';
 
 /**
  * EmbeddingGemma-2 端侧嵌入服务（独立工作进程承载，进程管理与 tts / ocr 同构）。
@@ -24,7 +25,8 @@ import { fileURLToPath } from 'url';
  */
 
 const REPO = 'onnx-community/embeddinggemma-2-ONNX';
-const HF_BASE = `https://huggingface.co/${REPO}/resolve/main/`;
+export const HF_ENDPOINTS = HF_SOURCES.map((s) => s.baseUrl);
+const EMBED_PID_FILE = '/tmp/simpleui_embed_worker.pid';
 
 const COMMON_FILES = [
   'config.json',
@@ -130,18 +132,7 @@ class EmbedService {
 
   /** 已安装体积（用于设置页展示） */
   installedBytes() {
-    let total = 0;
-    const walk = (d) => {
-      let ents = [];
-      try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-      for (const e of ents) {
-        const p = path.join(d, e.name);
-        if (e.isDirectory()) walk(p);
-        else { try { total += fs.statSync(p).size; } catch {} }
-      }
-    };
-    walk(this.dir);
-    return total;
+    return dirSize(this.dir);
   }
 
   async ensureFiles(needVision, onProgress) {
@@ -156,10 +147,22 @@ class EmbedService {
         const dest = path.join(this.dir, rel);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         this.progress = { file: rel, received: 0, total: 0, index: done + 1, count: missing.length };
-        await fetchToFile(HF_BASE + rel, dest, (received, total) => {
-          this.progress = { file: rel, received, total, index: done + 1, count: missing.length };
-          if (onProgress) onProgress(this.progress);
-        });
+        let lastErr = null;
+        for (const ep of HF_ENDPOINTS) {
+          const url = `${ep}/${REPO}/resolve/main/${rel}`;
+          try {
+            await fetchToFile(url, dest, (received, total) => {
+              this.progress = { file: rel, received, total, index: done + 1, count: missing.length };
+              if (onProgress) onProgress(this.progress);
+            });
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            console.warn(`[Embed] 下载源 ${ep} 失败 (${rel}):`, err.message);
+          }
+        }
+        if (lastErr) throw lastErr;
         done++;
       }
       this.progress = null;
@@ -182,6 +185,7 @@ class EmbedService {
     const child = fork(workerPath, ['--model-dir', this.dir], {
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
+    if (child.pid) writePidFile(EMBED_PID_FILE, child.pid);
     child.on('message', (msg) => {
       if (!msg || !msg.id) return;
       const p = this.pending.get(msg.id);
@@ -197,7 +201,10 @@ class EmbedService {
       // 注意：必须按实例归属清理。killWorker 后新进程可能已经拉起，而旧进程的
       // exit 事件是异步迟到的 —— 无条件 this.child = null 会把新进程的句柄抹掉、
       // 并把新进程的预热请求一起拒掉（与 watchdog.js 记录过的「误杀新服务」同类竞态）。
-      if (this.child === child) this.child = null;
+      if (this.child === child) {
+        this.child = null;
+        clearPidFile(EMBED_PID_FILE);
+      }
       for (const [id, p] of this.pending) {
         if (p.child !== child) continue;
         clearTimeout(p.timer);
@@ -248,15 +255,16 @@ class EmbedService {
     this.killWorker();
   }
 
-  killWorker() {
+  killWorker(signal = 'SIGTERM') {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
     }
     if (this.child) {
-      try { this.child.kill(); } catch {}
+      try { this.child.kill(signal); } catch {}
       this.child = null;
     }
+    clearPidFile(EMBED_PID_FILE);
   }
 
   /** 每次使用后调用：重置闲置计时；到点且无在途请求时杀掉工作进程 */
@@ -283,9 +291,19 @@ class EmbedService {
     this.idleTimer.unref?.();
   }
 
-  /** 统一退出链接口：杀工作进程 + 清计时器（进程退出本身也会释放一切） */
+  /** 统一退出链接口：杀工作进程 + 清计时器 */
   shutdownSync() {
-    this.killWorker();
+    this.killWorker('SIGTERM');
+  }
+
+  /** 强制退出兜底：SIGKILL 工作进程并清理 PID 文件 */
+  shutdownForce() {
+    this.killWorker('SIGKILL');
+    const pid = readPidFile(EMBED_PID_FILE);
+    if (pid) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
+      clearPidFile(EMBED_PID_FILE);
+    }
   }
 
   // ---------- 嵌入接口（对 folder_index 引擎的 API 保持不变） ----------
@@ -340,7 +358,7 @@ class EmbedService {
       progress: p,
       // —— 卡片/状态栏用 ——
       // idle：模型还没下载；loading：窗口打开后正在把模型读进内存；running：已驻留；
-      // standby：模型已下载但未驻留。与 3D 建模服务同一套四态语义。
+      // standby：模型已下载但未驻留。
       status: installed === 'none' ? 'idle' : loading ? 'loading' : this.workerAlive ? 'running' : 'standby',
       running: this.workerAlive,
       loading,

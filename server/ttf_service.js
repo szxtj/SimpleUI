@@ -76,11 +76,11 @@ export const ENGINE_METADATA = {
     name: 'Qwen 3.5 9B',
     modelName: 'Qwen 3.5 9B (4-bit MLX)',
     defaultPort: 1243,
-    // 与 Maple 共用同一个 Python（运行时随包分发），看门狗只按命令行校验
-    binaryBasename: 'mlx_lm.server',
+    // 随包分发 TTS/OCR 共享 Python（mlx-vlm），看门狗按命令行校验
+    binaryBasename: 'mlx_vlm.server',
     pidFile: '/tmp/qwen_qa_server.pid',
     logFile: path.join(HOME, 'Library', 'Logs', 'qwen-qa.log'),
-    projectUrl: 'https://github.com/ml-explore/mlx-lm',
+    projectUrl: 'https://github.com/Blaizzy/mlx-vlm',
     scriptBasename: 'qwen_qa_server.sh',
   },
 };
@@ -122,12 +122,12 @@ export const DEFAULT_MODEL_CONFIG = {
   // 2. Mference 配置参数
   mferenceProjectDir: defaultMferenceDir,
   mferencePort: 1241,
-  mferenceMaxContext: 16384,
-  mferencePromptCacheMode: 'single-prefix',
+  mferenceMaxContext: 32768,
+  mferencePromptCacheMode: 'multi-prefix',
   mferenceShadowBudget: 4,
   mferenceVerify: 'auto',
   mferenceQueueLimit: 4,
-  mferencePrefillChunk: '2048',
+  mferencePrefillChunk: 'auto',
 
   // 3. Maple MLX 配置参数（运行时 + 权重由 SimpleUI 托管）
   maplePort: 1242,
@@ -161,11 +161,12 @@ const ENUMS = {
   rdadvise: ['adaptive', 'bounded', 'default', 'off'],
   maxContext: [4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144],
   // Mference
-  mferenceMaxContext: [4096, 8192, 16384, 32768, 65536, 128000],
-  mferencePromptCacheMode: ['single-prefix', 'off'],
+  mferenceMaxContext: [4096, 8192, 16384, 32768, 65536, 128000, 262144],
+  mferencePromptCacheMode: ['multi-prefix', 'single-prefix', 'off'],
   mferenceShadowBudget: [0, 1, 2, 3, 4, 6, 8],
   mferenceVerify: ['auto', 'full-sha256', 'trusted-receipt'],
   mferenceQueueLimit: [1, 2, 4, 8, 16, 32],
+  mferencePrefillChunk: ['auto', '32', '64', '128', '256', '512', '1024', '2048', '4096'],
   // Maple MLX（mlx_lm.server 只接受生成参数，没有上下文/专家槽概念）
   maplePromptCacheSize: [1, 2, 4, 8, 16],
   maplePrefillStepSize: [512, 1024, 2048, 4096],
@@ -275,7 +276,8 @@ function sanitizeConfig(partial) {
     if (ENUMS.mferenceQueueLimit.includes(v)) out.mferenceQueueLimit = v;
   }
   if (partial.mferencePrefillChunk !== undefined) {
-    out.mferencePrefillChunk = String(partial.mferencePrefillChunk);
+    const v = String(partial.mferencePrefillChunk);
+    if (ENUMS.mferencePrefillChunk.includes(v)) out.mferencePrefillChunk = v;
   }
 
   // Maple MLX：运行时与权重目录固定由 App 托管，这里刻意**不接受**路径覆写
@@ -490,12 +492,12 @@ class TtfService {
       return {
         MFERENCE_DIR: projectDir,
         MFERENCE_PORT: String(this.config.mferencePort || 1241),
-        MFERENCE_MAX_CONTEXT: String(this.config.mferenceMaxContext || 16384),
-        MFERENCE_PROMPT_CACHE_MODE: this.config.mferencePromptCacheMode || 'single-prefix',
+        MFERENCE_MAX_CONTEXT: String(this.config.mferenceMaxContext || 32768),
+        MFERENCE_PROMPT_CACHE_MODE: this.config.mferencePromptCacheMode || 'multi-prefix',
         MFERENCE_SHADOW_BUDGET: String(this.config.mferenceShadowBudget ?? 4),
         MFERENCE_VERIFY: this.config.mferenceVerify || 'auto',
         MFERENCE_QUEUE_LIMIT: String(this.config.mferenceQueueLimit || 4),
-        MFERENCE_PREFILL_CHUNK: String(this.config.mferencePrefillChunk || '2048'),
+        MFERENCE_PREFILL_CHUNK: String(this.config.mferencePrefillChunk || 'auto'),
         MFERENCE_MODEL_ID: 'qwen3.6-35b-a3b',
       };
     }
@@ -1159,11 +1161,11 @@ class TtfService {
           // 这里只按「命令行含 mlx_lm.server + 本引擎端口」精确兜底，
           // 绝不裸杀 python（会误伤用户自己的脚本）。
           const port = Number(this.config.maplePort) || 1242;
-          execSync(`pkill -f "mlx_lm\\.server.*--port ${port}"`, { stdio: 'ignore' });
+          execSync(`pkill -9 -f "mlx_lm\\.server.*--port ${port}"`, { stdio: 'ignore' });
         } else if (engine === 'qwen-qa') {
-          // 同上；Qwen 问答引擎用的是 `-m mlx_lm server` 形式，命令行里没有 ".server"
+          // Qwen 问答引擎已迁到 mlx_vlm.server，命令行含 mlx_vlm.server + 本引擎端口
           const port = Number(this.config.qwenQaPort) || 1243;
-          execSync(`pkill -f "mlx_lm server.*--port ${port}"`, { stdio: 'ignore' });
+          execSync(`pkill -9 -f "mlx_vlm\\.server.*--port ${port}"`, { stdio: 'ignore' });
         } else {
           // 兜底双保险：若仍有同名孤儿进程残留，按二进制全名精确清理
           execSync(`pkill -x "${bin}"`, { stdio: 'ignore' });

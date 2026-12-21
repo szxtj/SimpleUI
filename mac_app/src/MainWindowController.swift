@@ -147,8 +147,9 @@ class TitleBarDragView: NSView {
 
 class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private var webView: WKWebView!
+    private var navRetryCount = 0
     private var dragView: TitleBarDragView!
-    /// 窗口尺寸遮罩 + 双击缩放（与 3D 窗口、Markdown 编辑器窗口共用，见 WindowResizeChrome）
+    /// 窗口尺寸遮罩 + 双击缩放（与 Markdown 编辑器窗口共用，见 WindowResizeChrome）
     private var resizeChrome: WindowResizeChrome!
     var onShrinkToSpotlight: ((String?, Bool) -> Void)?
     /** 会话列表右键「用小窗口打开」：只唤出小窗口，主窗口保持原会话与原滚动位置 */
@@ -176,19 +177,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        let initialIsDark: Bool = {
-            if let stored = UserDefaults.standard.object(forKey: "simpleui_is_dark") as? Bool {
-                return stored
-            }
-            if let match = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
-                return match == .darkAqua
-            }
-            return false
-        }()
-        let initialBg = initialIsDark
-            ? NSColor(red: 24/255.0, green: 25/255.0, blue: 28/255.0, alpha: 1.0)
-            : NSColor(red: 248/255.0, green: 249/255.0, blue: 251/255.0, alpha: 1.0)
-        window.backgroundColor = initialBg
+        window.backgroundColor = appWindowBackgroundColor()
         window.center()
 
         super.init(window: window)
@@ -208,26 +197,26 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
 
         let config = WKWebViewConfiguration()
         let userContent = WKUserContentController()
-        userContent.add(self, name: "setModalOpen")
-        userContent.add(self, name: "setSidebarOpen")
-        userContent.add(self, name: "setWikiPanelOpen")
-        userContent.add(self, name: "setPanelWidth")
-        userContent.add(self, name: "growWindow")
-        userContent.add(self, name: "shrinkToSpotlight")
-        userContent.add(self, name: "openSessionInSpotlight")
-        userContent.add(self, name: "openScene3D")
+        let weakHandler = WeakScriptMessageHandler(self)
+        userContent.add(weakHandler, name: "setModalOpen")
+        userContent.add(weakHandler, name: "setSidebarOpen")
+        userContent.add(weakHandler, name: "setWikiPanelOpen")
+        userContent.add(weakHandler, name: "setPanelWidth")
+        userContent.add(weakHandler, name: "growWindow")
+        userContent.add(weakHandler, name: "shrinkToSpotlight")
+        userContent.add(weakHandler, name: "openSessionInSpotlight")
         // Markdown 编辑器独立窗口（原生 MarkdownEditorPanelController）
-        userContent.add(self, name: "openMarkdownEditor")
+        userContent.add(weakHandler, name: "openMarkdownEditor")
         // 文件夹快速检索独立窗口（原生 FolderSearchPanelController）
-        userContent.add(self, name: "openFolderSearch")
+        userContent.add(weakHandler, name: "openFolderSearch")
         // 语音输入权限桥（设置页「语音识别服务」卡片据此展示/申请三件套权限）
-        userContent.add(self, name: "voiceInput")
-        userContent.add(self, name: "openExternal")
-        userContent.add(self, name: "chooseDirectory")
-        userContent.add(self, name: "chooseFile")
-        userContent.add(self, name: "setAppLanguage")
-        userContent.add(self, name: "setAppTheme")
-        userContent.add(self, name: "setTranslatorConfig")
+        userContent.add(weakHandler, name: "voiceInput")
+        userContent.add(weakHandler, name: "openExternal")
+        userContent.add(weakHandler, name: "chooseDirectory")
+        userContent.add(weakHandler, name: "chooseFile")
+        userContent.add(weakHandler, name: "setAppLanguage")
+        userContent.add(weakHandler, name: "setAppTheme")
+        userContent.add(weakHandler, name: "setTranslatorConfig")
         // Markdown 内容相关的原生能力（复制富文本/公式、表格导出 Word、图片预览保存、划选翻译）
         // 与浮窗、Markdown 编辑器窗口**共用同一份实现**
         markdownBridge = MarkdownContentBridge.attach(to: userContent, hostWindow: window)
@@ -275,7 +264,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
 
     private func setupResizeOverlay() {
         guard let win = window else { return }
-        // 尺寸遮罩 + 双击缩放交给共用组件；3D 窗口与 Markdown 编辑器窗口用的是同一份实现
+        // 尺寸遮罩 + 双击缩放交给共用组件；Markdown 编辑器窗口用的是同一份实现
         resizeChrome = WindowResizeChrome(window: win, webView: webView, above: dragView)
     }
 
@@ -310,16 +299,26 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
     }
 
     // MARK: - WKNavigationDelegate
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navRetryCount = 0
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        print("MainWindow provisional navigation failed: \(error.localizedDescription). Retrying in 0.5s...")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard shouldRetryProvisionalNavigation(error, attempt: navRetryCount) else { return }
+        navRetryCount += 1
+        let delay = min(2.0, 0.5 * Double(navRetryCount))
+        print("MainWindow provisional navigation failed: \(error.localizedDescription). Retrying in \(delay)s (\(navRetryCount))...")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.loadContent()
         }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        print("MainWindow navigation failed: \(error.localizedDescription). Retrying in 0.5s...")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard shouldRetryProvisionalNavigation(error, attempt: navRetryCount) else { return }
+        navRetryCount += 1
+        let delay = min(2.0, 0.5 * Double(navRetryCount))
+        print("MainWindow navigation failed: \(error.localizedDescription). Retrying in \(delay)s (\(navRetryCount))...")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.loadContent()
         }
     }
@@ -383,10 +382,6 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
             let isExpanded = (dict?["isExpanded"] as? Bool) ?? true
             // 主窗口保持显示且不切会话：小窗口作为悬浮面板盖在上面，主窗口的滚动位置不动。
             onOpenSessionInSpotlight?(sessionId, isExpanded)
-        } else if message.name == "openScene3D" {
-            DispatchQueue.main.async {
-                (NSApp.delegate as? AppDelegate)?.scene3dPanelController?.showAndFocus()
-            }
         } else if message.name == "openMarkdownEditor" {
             DispatchQueue.main.async {
                 (NSApp.delegate as? AppDelegate)?.markdownEditorController?.showAndFocus()
@@ -420,10 +415,11 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
             let isDark = (dict["isDark"] as? Bool) ?? false
             UserDefaults.standard.set(isDark, forKey: "simpleui_is_dark")
             resizeChrome?.setIsDarkMode(isDark)
-            let winBg = isDark
-                ? NSColor(red: 24/255.0, green: 25/255.0, blue: 28/255.0, alpha: 1.0)
-                : NSColor(red: 248/255.0, green: 249/255.0, blue: 251/255.0, alpha: 1.0)
-            window?.backgroundColor = winBg
+            window?.backgroundColor = appWindowBackgroundColor(isDark: isDark)
+            if let app = NSApp.delegate as? AppDelegate {
+                app.markdownEditorController?.applyTheme(isDark: isDark)
+                app.folderSearchController?.applyTheme(isDark: isDark)
+            }
         } else if message.name == "setTranslatorConfig", let dict = message.body as? [String: Any] {
             DispatchQueue.main.async {
                 TranslationProfileStore.shared.updateFromWebDict(dict)

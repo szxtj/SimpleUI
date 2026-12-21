@@ -10,11 +10,8 @@ import {
   buildSessionSettings,
   getActiveContextMessages,
 } from '../services/chatTurn';
-import { MarkdownRenderer } from './MarkdownRenderer';
+import { MessageItem } from './MessageItem';
 import { BlockCompactProvider } from './markdown/BlockChrome';
-import { MessageSpeechBar, MessageSpeechTrigger } from './MessageSpeech';
-import { ThinkingAccordion } from './ThinkingAccordion';
-import { StageLadder } from './StageLadder';
 import { ImageAttachment } from './ImageAttachment';
 import { ContextRing } from './ContextRing';
 import { extractImagesFromPaste, fileToDataURL, isImageFile } from '../utils/image';
@@ -30,15 +27,9 @@ import {
   Plus,
   BookOpen,
   Search,
-  Copy,
-  Check,
   Maximize2,
   X,
   MessageSquarePlus,
-  RotateCcw,
-  Trash2,
-  ExternalLink,
-  FileText,
 } from 'lucide-react';
 import { SpotlightPageLayer } from './SpotlightPageLayer';
 import { resolveWikiButtonState } from '../utils/serviceState';
@@ -90,7 +81,6 @@ export const SpotlightView: React.FC = () => {
     articleCount: 0,
     mediaCount: 0,
   });
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   /**
    * 浮窗的整页浏览：搜索 / 条目 / 原文 / 图片共用一条页面栈。
    * **没有标签栏**（500px 宽放不下），也不与主窗口共享任何状态。
@@ -562,27 +552,17 @@ export const SpotlightView: React.FC = () => {
       const data = event.data;
       if (!data) return;
       if (data.type === 'SETTINGS_CHANGED') {
-        setSettings(loadSettings());
+        syncSettingsFromServer((s) => setSettings(s));
       }
     };
     syncChannel.addEventListener('message', handler);
     return () => syncChannel?.removeEventListener('message', handler);
   }, []);
 
-  useEffect(() => {
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'tff_chat_settings_v1') {
-        setSettings(loadSettings());
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
-
   // Reload latest settings & sync in-memory state whenever Spotlight gains focus or is shown
   useEffect(() => {
     const handleFocusOrShown = () => {
-      setSettings(loadSettings());
+      syncSettingsFromServer((s) => setSettings(s));
       WikiAPI.getStatus().then(setWikiStatus);
       if (Date.now() < handoffLockUntilRef.current) {
         recordActivity();
@@ -713,16 +693,6 @@ export const SpotlightView: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleOpenInMain, recordActivity]);
-
-  const handleCopyText = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedMsgId(id);
-      setTimeout(() => setCopiedMsgId((cur) => (cur === id ? null : cur)), 2000);
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   const handlePaste = async (e: React.ClipboardEvent) => {
     if (!visionOk) return;
@@ -1038,199 +1008,20 @@ export const SpotlightView: React.FC = () => {
             onMeasure={onMeasure}
             className="space-y-4 pb-4"
           >
-          {messages.slice(turn.startMessageIndex, turn.endMessageIndex + 1).map((msg) => {
-            if (msg.role === 'user') {
-              const isCopied = copiedMsgId === msg.id;
-              return (
-                <div key={msg.id} className="w-full min-w-0 flex flex-col items-end group">
-                  <div
-                    className="max-w-[85%] min-w-0 w-fit rounded-[20px] px-3.5 py-2 bg-[#e9ebf0] text-[#1f2328] dark:bg-[#2d3037] dark:text-[#f1f3f7] border border-black/5 dark:border-white/5 shadow-sm leading-relaxed break-words"
-                    style={{ fontSize: 'var(--chat-font-size, 14.5px)' }}
-                  >
-                    {msg.images && msg.images.length > 0 && (
-                      <div data-copy-ignore="true" className="flex flex-wrap gap-2 mb-2 select-none">
-                        {msg.images.map((url, i) => (
-                          <img
-                            key={i}
-                            src={url}
-                            alt="preview"
-                            draggable={false}
-                            data-message-image="true"
-                            onClick={() => openImagePage(msg.id, msg.images || [], i)}
-                            className="max-w-[180px] max-h-[180px] rounded-xl object-cover border border-black/10 dark:border-white/10 shadow-sm select-none cursor-zoom-in hover:opacity-90 active:scale-[0.98] transition-all"
-                          />
-                        ))}
-                      </div>
-                    )}
-                    <div data-readable="true" className="break-words leading-relaxed max-w-full min-w-0">
-                      <MarkdownRenderer
-                        content={msg.content}
-                        breaks={true}
-                        className="markdown-user text-[#1f2328] dark:text-[#f1f3f7] max-w-full min-w-0"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mt-1 flex items-center pr-1.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                    <button
-                      onClick={() => handleCopyText(msg.id, msg.content)}
-                      className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-black/5 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-white/5 transition-colors cursor-pointer"
-                      title={isCopied ? t('copied') : t('copyQuestionTooltip')}
-                    >
-                      {isCopied ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      onClick={() => {
-                        const idx = messages.findIndex((m) => m.id === msg.id);
-                        const replyId = messages[idx + 1]?.id;
-                        if (replyId) handleRetry(replyId);
-                      }}
-                      className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-black/5 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-white/5 transition-colors cursor-pointer"
-                      title={t('retryTooltip')}
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            }
-
-            // Assistant message
+          {messages.slice(turn.startMessageIndex, turn.endMessageIndex + 1).map((msg, _, turnMsgs) => {
+            const assistantReply = msg.role === 'user' ? turnMsgs.find((m) => m.role === 'assistant') : undefined;
             return (
-              <div key={msg.id} className="space-y-2 w-full min-w-0">
-                <StageLadder
-                  messageId={msg.id}
-                  records={msg.stages}
-                  phasesActive={!!msg.pending && !msg.error}
-                  turnStage={msg.stage}
-                  prefillStartedAt={msg.prefillStartedAt}
-                />
-
-                {(msg.reasoningContent || msg.isThinking) && (
-                  <ThinkingAccordion
-                    content={msg.reasoningContent}
-                    isThinking={msg.isThinking}
-                    duration={msg.thinkingDuration}
-                  />
-                )}
-
-                {msg.content && (
-                  <div
-                    data-readable="true"
-                    className="leading-relaxed min-w-0 max-w-full text-[#1f2328] dark:text-[#ecedf1]"
-                    style={{ fontSize: 'var(--chat-font-size, 14.5px)' }}
-                  >
-                    <MarkdownRenderer
-                      content={msg.content}
-                      streaming={isGenerating && msg.id === messages[messages.length - 1]?.id}
-                    />
-                  </div>
-                )}
-
-                {msg.citations && msg.citations.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 select-none animate-in fade-in duration-200">
-                    <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 mr-1 flex items-center gap-1">
-                      <BookOpen className="w-3.5 h-3.5 text-emerald-500" />
-                      {t('wikiCitations')}:
-                    </span>
-                    {msg.citations.map((c, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openWikiArticlePage(c.title, c.context ?? null);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-500/10 hover:bg-emerald-500/20 active:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 hover:border-emerald-500/35 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer select-none"
-                        title={c.title}
-                      >
-                        <span className="font-medium truncate max-w-[200px] pointer-events-none select-none">
-                          {c.title}
-                        </span>
-                        <ExternalLink className="w-3 h-3 opacity-60 pointer-events-none flex-shrink-0" />
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {msg.error && (
-                  <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/60 text-xs text-red-600 dark:text-red-300">
-                    {msg.error}
-                  </div>
-                )}
-
-                {!msg.isThinking && !msg.pending && (
-                  <div className="mt-2 flex items-center gap-3 select-none">
-                    <div className="flex items-center gap-0.5 text-zinc-500 dark:text-zinc-400">
-                      <button
-                        onClick={() => handleCopyText(msg.id, msg.content)}
-                        className="p-1.5 rounded-lg hover:text-zinc-900 hover:bg-black/5 dark:hover:text-white dark:hover:bg-white/5 transition-colors cursor-pointer"
-                        title={copiedMsgId === msg.id ? t('copied') : t('copyTooltip')}
-                      >
-                        {copiedMsgId === msg.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-
-                      {msg.content && (
-                        <button
-                          data-open-raw="true"
-                          onClick={() => openRawTextPage(msg.id, msg.content)}
-                          className="p-1.5 rounded-lg hover:text-zinc-900 hover:bg-black/5 dark:hover:text-white dark:hover:bg-white/5 transition-colors cursor-pointer"
-                          title={t('viewRawMarkdown')}
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-
-                      {msg.content && (
-                        <MessageSpeechTrigger
-                          messageId={msg.id}
-                          content={msg.content}
-                          title={t('speakMessage')}
-                        />
-                      )}
-
-                      <button
-                        onClick={() => handleRetry(msg.id)}
-                        className="p-1.5 rounded-lg hover:text-zinc-900 hover:bg-black/5 dark:hover:text-white dark:hover:bg-white/5 transition-colors cursor-pointer"
-                        title={t('retryTooltip')}
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
-
-                      <button
-                        onClick={() => handleDeleteTurn(msg.id)}
-                        className="p-1.5 rounded-lg hover:text-red-600 hover:bg-red-500/10 dark:hover:text-red-400 dark:hover:bg-red-500/10 transition-colors cursor-pointer"
-                        title={t('deleteTurnTooltip')}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {msg.metrics && (
-                      <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400">
-                        {msg.metrics.ttftMs > 0 && msg.metrics.promptTokens > 0
-                          ? `${t('metricsPrefill')} ${(msg.metrics.promptTokens / (msg.metrics.ttftMs / 1000)).toFixed(1)} tok/s · `
-                          : ''}
-                        {`${t('metricsDecode')} ${msg.metrics.tokensPerSecond} tok/s`}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* 朗读进度 / 播放条（与主窗口同一份状态） */}
-                {msg.content && (
-                  <MessageSpeechBar messageId={msg.id} content={msg.content} />
-                )}
-              </div>
+              <MessageItem
+                key={msg.id}
+                message={msg}
+                onOpenWiki={(title, context) => openWikiArticlePage(title, context ?? null)}
+                onRetry={handleRetry}
+                onDelete={handleDeleteTurn}
+                retryTargetId={assistantReply?.id}
+                onOpenRawText={({ messageId, content }) => openRawTextPage(messageId, content)}
+                onOpenImage={({ messageId, images: imgs, index }) => openImagePage(messageId, imgs, index)}
+                streaming={isGenerating && msg.id === messages[messages.length - 1]?.id}
+              />
             );
           })}
           </MeasuredTurn>

@@ -127,6 +127,7 @@ class SpotlightDragView: NSView {
 
 class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private var webView: WKWebView!
+    private var navRetryCount = 0
     private var dragView: SpotlightDragView!
     var onOpenMainWindow: (() -> Void)?
     /** Markdown 内容原生桥（与主窗口、编辑器窗口共用同一份实现，见 MarkdownContentBridge） */
@@ -178,17 +179,18 @@ class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNa
 
         let config = WKWebViewConfiguration()
         let userContent = WKUserContentController()
-        userContent.add(self, name: "openMainWindow")
-        userContent.add(self, name: "openMainFromSpotlight")
-        userContent.add(self, name: "closeSpotlight")
-        userContent.add(self, name: "resizePanel")
-        userContent.add(self, name: "chooseDirectory")
-        userContent.add(self, name: "chooseFile")
+        let weakHandler = WeakScriptMessageHandler(self)
+        userContent.add(weakHandler, name: "openMainWindow")
+        userContent.add(weakHandler, name: "openMainFromSpotlight")
+        userContent.add(weakHandler, name: "closeSpotlight")
+        userContent.add(weakHandler, name: "resizePanel")
+        userContent.add(weakHandler, name: "chooseDirectory")
+        userContent.add(weakHandler, name: "chooseFile")
         // Markdown 内容原生桥：主窗口 / 编辑器窗口同一份实现。
         // hostWindow 传 nil —— 浮窗是浮动面板，保存图片沿用原来的独立面板（不挂 sheet）。
         markdownBridge = MarkdownContentBridge.attach(to: userContent, hostWindow: nil)
-        userContent.add(self, name: "openExternal")
-        userContent.add(self, name: "spotlightPageStateChanged")
+        userContent.add(weakHandler, name: "openExternal")
+        userContent.add(weakHandler, name: "spotlightPageStateChanged")
         config.userContentController = userContent
 
         webView = WKWebView(frame: panel.contentView?.bounds ?? .zero, configuration: config)
@@ -343,9 +345,10 @@ class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNa
     func showWithSession(sessionId: String?, isExpanded: Bool = true) {
         if let sid = sessionId, !sid.isEmpty {
             let expLiteral = isExpanded ? "true" : "false"
+            let encodedSid = (try? String(data: JSONSerialization.data(withJSONObject: [sid]), encoding: .utf8)) ?? "[\"\"]"
             // Evaluate loadSessionInSpotlight BEFORE showing/focusing the panel so JS state
             // already points to the target session and knows its expanded state.
-            webView.evaluateJavaScript("window.loadSessionInSpotlight && window.loadSessionInSpotlight('\(sid)', \(expLiteral))") { _, _ in }
+            webView.evaluateJavaScript("window.loadSessionInSpotlight && window.loadSessionInSpotlight((\(encodedSid))[0], \(expLiteral))") { _, _ in }
             show(isExpanded: isExpanded, notifyJS: false)
         } else {
             show(isExpanded: isExpanded, notifyJS: true)
@@ -561,16 +564,26 @@ class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNa
     }
 
     // MARK: - WKNavigationDelegate
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navRetryCount = 0
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        print("Spotlight provisional navigation failed: \(error.localizedDescription). Retrying in 0.5s...")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard shouldRetryProvisionalNavigation(error, attempt: navRetryCount) else { return }
+        navRetryCount += 1
+        let delay = min(2.0, 0.5 * Double(navRetryCount))
+        print("Spotlight provisional navigation failed: \(error.localizedDescription). Retrying in \(delay)s (\(navRetryCount))...")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.loadContent()
         }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        print("Spotlight navigation failed: \(error.localizedDescription). Retrying in 0.5s...")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard shouldRetryProvisionalNavigation(error, attempt: navRetryCount) else { return }
+        navRetryCount += 1
+        let delay = min(2.0, 0.5 * Double(navRetryCount))
+        print("Spotlight navigation failed: \(error.localizedDescription). Retrying in \(delay)s (\(navRetryCount))...")
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.loadContent()
         }
     }

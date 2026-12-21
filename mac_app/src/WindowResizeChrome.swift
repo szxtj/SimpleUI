@@ -3,7 +3,7 @@ import WebKit
 
 /// 窗口缩放时的全屏纯色尺寸指示遮罩（极速覆盖并冻结底层 WebKit 逐帧排版，彻底消除卡顿）。
 ///
-/// 三个窗口共用（主窗口 / 3D 场景构建 / Markdown 编辑器），由 `WindowResizeChrome` 托管。
+/// 多个窗口共用（主窗口 / Markdown 编辑器 / 文件夹检索），由 `WindowResizeChrome` 托管。
 class ResizeOverlayView: NSView {
     private let pillView = NSView()
     private let dimensionLabel = NSTextField(labelWithString: "")
@@ -158,7 +158,7 @@ class ResizeOverlayView: NSView {
     }
 }
 
-/// 窗口尺寸变化的**一整套体验**，三个窗口共用（主窗口 / 3D 场景构建 / Markdown 编辑器）。
+/// 窗口尺寸变化的**一整套体验**，多个窗口共用（主窗口 / Markdown 编辑器 / 文件夹检索）。
 ///
 /// 四个场景：
 ///   1. **实时拉伸**（拖边框）：撕掉 webView 的 autoresizingMask（否则中间几十上百次鼠标移动
@@ -400,4 +400,46 @@ final class FullscreenAwareCloser {
         win.toggleFullScreen(nil)
         return true
     }
+}
+
+/// 打破 `WKUserContentController.add(_:name:)` 对 controller 的强引用循环。
+final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+        super.init()
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+/// 安全获取当前鼠标所在的屏幕（无强索引 `[0]` 崩溃风险）。
+func safeScreenForMouse() -> NSScreen? {
+    let mouse = NSEvent.mouseLocation
+    return NSScreen.screens.first(where: { NSPointInRect(mouse, $0.frame) }) ?? NSScreen.main ?? NSScreen.screens.first
+}
+
+/// 统一读取 App 窗口背景色（Light: #f8f9fb / Dark: #18191c）。
+func appWindowBackgroundColor(isDark: Bool? = nil) -> NSColor {
+    let dark: Bool = isDark ?? {
+        if let stored = UserDefaults.standard.object(forKey: "simpleui_is_dark") as? Bool {
+            return stored
+        }
+        if let match = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
+            return match == .darkAqua
+        }
+        return false
+    }()
+    return dark
+        ? NSColor(red: 24/255.0, green: 25/255.0, blue: 28/255.0, alpha: 1.0)
+        : NSColor(red: 248/255.0, green: 249/255.0, blue: 251/255.0, alpha: 1.0)
+}
+
+/// 统一判定 WKWebView 临时导航失败后是否应重试（忽略主动取消，并限制最大重试次数）。
+func shouldRetryProvisionalNavigation(_ error: Error, attempt: Int, maxAttempts: Int = 8) -> Bool {
+    if (error as NSError).code == NSURLErrorCancelled { return false }
+    return attempt < maxAttempts
 }

@@ -7,8 +7,6 @@
 // 因此：抽取正文以原生 React 组件渲染（主题天然跟随 APP）；
 // 原版页面通过系统浏览器打开（一键可达）。
 
-import { useState, useEffect } from 'react';
-
 export const WIKI_CONTENT_ID = 'wikipedia_zh_all_maxi';
 
 export const WIKI_BASE_URL = `http://127.0.0.1:31236/content/${WIKI_CONTENT_ID}/`;
@@ -29,20 +27,4 @@ export function resolveWikiAsset(src?: string | null): string {
   if (/^(?:https?:)?\/\//i.test(raw) || raw.startsWith('data:')) return raw;
   const rel = raw.replace(/^\.\//, '').replace(/^\/+/, '');
   return `/content/${WIKI_CONTENT_ID}/${rel}`;
-}
-
-/** 跟随主题的 isDark（system 模式下监听系统切换，避免 matchMedia 取值滞留） */
-export function useResolvedIsDark(theme?: 'light' | 'dark' | 'system'): boolean {
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia('(prefers-color-scheme: dark)').matches
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
-  if (theme === 'dark') return true;
-  if (theme === 'light') return false;
-  return systemDark;
 }

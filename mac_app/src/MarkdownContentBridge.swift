@@ -144,6 +144,7 @@ final class MarkdownContentBridge: NSObject, WKScriptMessageHandler {
         let timestamp = Int(Date().timeIntervalSince1970)
         var defaultExt = "png"
         var imageData: Data? = nil
+        var remoteURL: URL? = nil
 
         if urlString.contains("/api/media/") {
             let filename = urlString.components(separatedBy: "/api/media/").last?
@@ -173,7 +174,11 @@ final class MarkdownContentBridge: NSObject, WKScriptMessageHandler {
         } else if let url = URL(string: urlString) {
             let ext = url.pathExtension
             if !ext.isEmpty { defaultExt = ext }
-            imageData = try? Data(contentsOf: url)
+            if url.isFileURL {
+                imageData = try? Data(contentsOf: url)
+            } else {
+                remoteURL = url
+            }
         }
 
         savePanel.nameFieldStringValue = "SimpleUI_\(timestamp).\(defaultExt)"
@@ -182,8 +187,16 @@ final class MarkdownContentBridge: NSObject, WKScriptMessageHandler {
         }
 
         let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
-            if response == .OK, let destinationURL = savePanel.url, let data = imageData {
+            guard response == .OK, let destinationURL = savePanel.url else { return }
+            if let data = imageData {
                 try? data.write(to: destinationURL)
+            } else if let url = remoteURL {
+                // 远程图片放到后台线程拉取，避免阻塞主线程 UI
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if let data = try? Data(contentsOf: url) {
+                        try? data.write(to: destinationURL)
+                    }
+                }
             }
         }
 

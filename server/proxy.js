@@ -3,14 +3,12 @@ import https from 'https';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { spawn } from 'child_process';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DIST_DIR = path.resolve(__dirname, '../dist');
 
 const PORT = parseInt(process.env.PORT || '31235', 10);
-const TARGET_API = process.env.TURBO_API_URL || 'http://127.0.0.1:1235';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -56,7 +54,7 @@ function proxyRequest(req, res, targetUrl) {
     const options = {
       hostname: urlObj.hostname,
       port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
-      path: req.url,
+      path: (urlObj.pathname && urlObj.pathname !== '/') || urlObj.search ? (urlObj.pathname + urlObj.search) : req.url,
       method: req.method,
       headers,
     };
@@ -158,9 +156,16 @@ function proxyRequest(req, res, targetUrl) {
 
 function serveStatic(req, res) {
   let reqPath = req.url.split('?')[0];
+  try { reqPath = decodeURIComponent(reqPath); } catch { /* keep raw */ }
   if (reqPath === '/') reqPath = '/index.html';
 
-  let filePath = path.join(DIST_DIR, reqPath);
+  const resolved = path.resolve(DIST_DIR, '.' + reqPath);
+  if (!resolved.startsWith(DIST_DIR + path.sep) && resolved !== DIST_DIR) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    res.end('Forbidden');
+    return;
+  }
+  let filePath = resolved;
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     filePath = path.join(DIST_DIR, 'index.html');
   }
@@ -190,9 +195,10 @@ import { subtitleService } from './subtitle_service.js';
 import { translateService } from './translate_service.js';
 import { ttsService } from './tts_service.js';
 import { ocrService } from './ocr_service.js';
-import { scene3dService } from './scene3d_service.js';
 import { folderIndexService } from './folder_index_service.js';
+import { embedService } from './embed_service.js';
 import { sessionService } from './session_service.js';
+import { sendJson, deriveServiceState, formatPort } from './service_utils.js';
 /**
  * 受管服务统一退出注册表 —— 三重清理的前两层在这里收敛：
  *   ① cleanupAndExit（SIGTERM / SIGINT / 远程退出）→ shutdownSync()   温和清理：SIGTERM 子进程、停任务、落盘
@@ -214,7 +220,6 @@ const MANAGED_SERVICES = [
   translateService,
   ttsService,
   ocrService,
-  scene3dService,
   folderIndexService,
 ];
 
@@ -333,15 +338,101 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // 文件夹快速检索（EmbeddingGemma-2 端侧嵌入 + 本地索引 · 开窗建索引/关窗停止）
-  if (req.url.startsWith('/api/folder_index/')) {
-    folderIndexService.handleApi(req, res);
+  // 聚合服务状态（状态栏菜单单次轮询，状态语义与 src/utils/serviceState.ts 同源）
+  if (req.url.startsWith('/api/services/status') && req.method === 'GET') {
+    (async () => {
+      const [model, asr, tts, translate, ocr] = await Promise.all([
+        Promise.resolve().then(() => ttfService.getStatus()).catch(() => null),
+        Promise.resolve().then(() => asrService.getStatus()).catch(() => null),
+        Promise.resolve().then(() => ttsService.getStatus()).catch(() => null),
+        Promise.resolve().then(() => translateService.getStatus()).catch(() => null),
+        Promise.resolve().then(() => ocrService.getStatus()).catch(() => null),
+      ]);
+      const wikiStatusStr = wikiService.isOnline ? 'running' : wikiService.isStarting ? 'starting' : 'stopped';
+      const sub = (() => { try { return subtitleService.getFullStatusPayload(); } catch { return null; } })();
+      const embed = (() => { try { return embedService.status(); } catch { return null; } })();
+      const subAsrPort = formatPort(sub?.asrPort);
+      const subPort = formatPort(sub?.port);
+      sendJson(res, 200, {
+        wiki: {
+          state: deriveServiceState({ status: wikiStatusStr }),
+          port: formatPort(wikiService.port),
+          enabled: Boolean(wikiService.enabled),
+        },
+        model: {
+          state: model ? deriveServiceState({ status: model.status }) : 'offline',
+          port: formatPort(model?.port),
+          activeEngine: model?.activeEngine || 'turbo-fieldfare',
+        },
+        asr: {
+          state: asr
+            ? deriveServiceState({
+                status: asr.status,
+                running: Boolean(asr.running),
+                loaded: Boolean(asr.model?.ready ?? asr.checks?.model),
+              })
+            : 'offline',
+          port: formatPort(asr?.port),
+        },
+        tts: {
+          state: tts
+            ? deriveServiceState({
+                status: tts.status,
+                running: Boolean(tts.running),
+                loaded: Boolean(tts.model?.ready),
+              })
+            : 'offline',
+          port: formatPort(tts?.port),
+        },
+        subtitles: {
+          state: sub
+            ? deriveServiceState({
+                running: Boolean(sub.running),
+                loading: Boolean(sub.loading),
+                loaded: Boolean(sub.allReady),
+                paused: Boolean(sub.paused),
+              })
+            : 'offline',
+          port: subPort ? (subAsrPort ? `${subAsrPort}/${subPort}` : subPort) : null,
+        },
+        translate: {
+          state: translate
+            ? deriveServiceState({
+                running: Boolean(translate.quick?.serverReady),
+                loading: Boolean(translate.quick?.starting),
+                loaded: Boolean(translate.quick?.modelReady),
+              })
+            : 'offline',
+          port: formatPort(translate?.quick?.port),
+        },
+        ocr: {
+          state: ocr
+            ? deriveServiceState({
+                status: ocr.status,
+                running: Boolean(ocr.running),
+                loaded: Boolean(ocr.model?.ready),
+              })
+            : 'offline',
+          port: formatPort(ocr?.port),
+        },
+        folderSearch: {
+          state: embed
+            ? deriveServiceState({
+                status: embed.status,
+                running: Boolean(embed.running),
+                loaded: Boolean(embed.model?.ready),
+              })
+            : 'standby',
+          port: null,
+        },
+      });
+    })().catch((err) => sendJson(res, 500, { error: err?.message || 'STATUS_ERROR' }));
     return;
   }
 
-  // 3D 场景构建服务 API（Qwen3.5-4B-3D-Coder · 官方 llama.cpp · 开窗加载/关窗卸载）
-  if (req.url.startsWith('/api/scene3d/')) {
-    scene3dService.handleApi(req, res);
+  // 文件夹快速检索（EmbeddingGemma-2 端侧嵌入 + 本地索引 · 开窗建索引/关窗停止）
+  if (req.url.startsWith('/api/folder_index/')) {
+    folderIndexService.handleApi(req, res);
     return;
   }
 
@@ -368,9 +459,11 @@ const server = http.createServer((req, res) => {
 
   // Forward API calls（默认目标跟随当前基础模型服务激活引擎的端口，改端口无需重启代理）
   if (req.url.startsWith('/v1/') || req.url === '/health' || req.url.startsWith('/health?')) {
-    const customPort = req.headers['x-target-port'];
+    const customPortRaw = req.headers['x-target-port'];
+    const parsedCustomPort = customPortRaw !== undefined ? Number(customPortRaw) : NaN;
+    const validCustomPort = Number.isInteger(parsedCustomPort) && parsedCustomPort >= 1 && parsedCustomPort <= 65535;
     const defaultPort = ttfService?.getActivePort ? ttfService.getActivePort() : (ttfService?.config?.port || 1235);
-    const targetUrl = customPort ? `http://127.0.0.1:${customPort}` : `http://127.0.0.1:${defaultPort}`;
+    const targetUrl = validCustomPort ? `http://127.0.0.1:${parsedCustomPort}` : `http://127.0.0.1:${defaultPort}`;
     proxyRequest(req, res, targetUrl);
     return;
   }
@@ -395,7 +488,6 @@ server.on('listening', () => {
   // 那个实例的服务（共用同一批 PID 文件）一起杀掉。
   ownsServices = true;
   console.log(`🚀 SimpleUI running at http://127.0.0.1:${PORT}`);
-  console.log(`🔗 Upstream API configured to ${TARGET_API}`);
   wikiService.initWatcher();
   // 模型服务随 SimpleUI 自动启动（enabled 开关在设置页模型卡片中控制）
   ttfService.init();
@@ -409,8 +501,6 @@ server.on('listening', () => {
   ttsService.init();
   // 视觉文档识别服务初始化（按需加载）
   ocrService.init();
-  // 3D 场景构建服务初始化（开窗加载 / 关窗卸载，不在启动时拉起模型）
-  scene3dService.init();
   // 文件夹快速检索：只做索引回滚校验，不加载模型
   folderIndexService.init();
 

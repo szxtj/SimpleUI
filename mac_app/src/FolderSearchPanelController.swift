@@ -76,23 +76,28 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
     private var resizeChrome: WindowResizeChrome?
     /// 全屏下关窗先退全屏（与主窗口同一套处理，见 FullscreenAwareCloser）
     private var fullscreenCloser: FullscreenAwareCloser?
+    var window: NSWindow? { panel }
     private var loaded = false
+
+    func reload() {
+        webView?.reload()
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+    }
 
     private static let defaultSize = NSSize(width: 960, height: 660)
     private static let minWidth: CGFloat = 760
     private static let minHeight: CGFloat = 480
 
+    func applyTheme(isDark: Bool) {
+        panel?.backgroundColor = appWindowBackgroundColor(isDark: isDark)
+        resizeChrome?.setIsDarkMode(isDark)
+    }
+
     private static func windowBackgroundColor() -> NSColor {
-        let isDark: Bool = {
-            if let stored = UserDefaults.standard.object(forKey: "simpleui_is_dark") as? Bool { return stored }
-            if let match = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
-                return match == .darkAqua
-            }
-            return false
-        }()
-        return isDark
-            ? NSColor(red: 24/255.0, green: 25/255.0, blue: 28/255.0, alpha: 1.0)
-            : NSColor(red: 248/255.0, green: 249/255.0, blue: 251/255.0, alpha: 1.0)
+        return appWindowBackgroundColor()
     }
 
     private func makePanel() -> FolderSearchWindow {
@@ -122,12 +127,18 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
         p.setFrameAutosaveName("SimpleUIFolderSearchWindow")
 
         let config = WKWebViewConfiguration()
-        config.userContentController.add(self, name: "folderSearch")
+        config.userContentController.add(WeakScriptMessageHandler(self), name: "folderSearch")
         let wv = WKWebView(frame: p.contentView?.bounds ?? .zero, configuration: config)
         wv.autoresizingMask = [.width, .height]
         wv.uiDelegate = self
         p.contentView?.addSubview(wv)
         webView = wv
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(onVoiceInsertText(_:)),
+            name: VoiceInputManager.insertTextNotification,
+            object: nil
+        )
 
         let drag = FolderSearchTitleBarDragView()
         drag.translatesAutoresizingMaskIntoConstraints = false
@@ -147,9 +158,10 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
     }
 
     private func center(_ p: NSWindow) {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { NSPointInRect(mouse, $0.frame) })
-            ?? NSScreen.main ?? NSScreen.screens[0]
+        guard let screen = safeScreenForMouse() else {
+            p.center()
+            return
+        }
         let visible = screen.visibleFrame
         p.setFrameOrigin(NSPoint(x: visible.midX - p.frame.width / 2, y: visible.midY - p.frame.height / 2))
     }
@@ -306,8 +318,8 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["path": path], options: [])
         req.timeoutInterval = 20
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            DispatchQueue.main.async { [weak self] in
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            DispatchQueue.main.async {
                 guard let self = self, let wv = self.webView else { return }
                 if let data = data, let json = String(data: data, encoding: .utf8) {
                     let js = "window.__folderSearchAdded && window.__folderSearchAdded(\(json))"
@@ -315,6 +327,16 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
                 }
             }
         }.resume()
+    }
+
+    @objc private func onVoiceInsertText(_ note: Notification) {
+        guard let text = note.object as? String, !text.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.panel?.isKeyWindow == true else { return }
+            guard let data = try? JSONSerialization.data(withJSONObject: ["t": text]),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.webView?.evaluateJavaScript("window.__insertVoiceText && window.__insertVoiceText((\(json)).t)") { _, _ in }
+        }
     }
 }
 

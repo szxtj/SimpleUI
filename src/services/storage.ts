@@ -1,7 +1,5 @@
 import {
-  ChatSession,
   AppSettings,
-  ChatMessage,
   LocalProviderConfig,
   DeepSeekProviderConfig,
   ApiProvider,
@@ -51,8 +49,8 @@ export const DEFAULT_MFERENCE_CONFIG: MferenceProviderConfig = {
   apiPort: 1241,
   apiBaseUrl: '',
   modelId: 'qwen3.6-35b-a3b',
-  maxContext: 16384, // 16K default
-  maxTokens: 8192, // Linked: half of maxContext
+  maxContext: 32768, // 32K default
+  maxTokens: 16384, // Linked: half of maxContext
   temperature: 1.0, // 官方推荐 1.0
   topP: 0.95, // 官方推荐 0.95
   topK: 20, // 官方推荐 20
@@ -818,7 +816,9 @@ export function saveSettings(settings: AppSettings): void {
       if (settings.modelId !== undefined) mapleConfig.modelId = settings.modelId;
       if (settings.maxContext !== undefined) {
         mapleConfig.maxContext = settings.maxContext;
-        mapleConfig.maxTokens = Math.floor(settings.maxContext / 2);
+      }
+      if (settings.maxTokens !== undefined) {
+        mapleConfig.maxTokens = mapleConfig.maxContext ? Math.min(settings.maxTokens, mapleConfig.maxContext) : settings.maxTokens;
       }
       if (settings.temperature !== undefined) mapleConfig.temperature = settings.temperature;
       if (settings.topP !== undefined) mapleConfig.topP = settings.topP;
@@ -835,7 +835,9 @@ export function saveSettings(settings: AppSettings): void {
       if (settings.modelId !== undefined) qwenQaConfig.modelId = settings.modelId;
       if (settings.maxContext !== undefined) {
         qwenQaConfig.maxContext = settings.maxContext;
-        qwenQaConfig.maxTokens = Math.floor(settings.maxContext / 2);
+      }
+      if (settings.maxTokens !== undefined) {
+        qwenQaConfig.maxTokens = qwenQaConfig.maxContext ? Math.min(settings.maxTokens, qwenQaConfig.maxContext) : settings.maxTokens;
       }
       if (settings.temperature !== undefined) qwenQaConfig.temperature = settings.temperature;
       if (settings.topP !== undefined) qwenQaConfig.topP = settings.topP;
@@ -899,71 +901,6 @@ export function saveSettings(settings: AppSettings): void {
   } catch (e) {
     console.error('Failed to save settings:', e);
   }
-}
-
-export function createNewSession(title?: string): ChatSession {
-  let defaultTitle = '新对话';
-  try {
-    const s = memoryCachedSettings || loadSettings();
-    if (s?.language === 'en') {
-      defaultTitle = 'New Chat';
-    } else if (s?.language === 'system') {
-      if (
-        typeof navigator !== 'undefined' &&
-        navigator.language &&
-        !navigator.language.toLowerCase().startsWith('zh')
-      ) {
-        defaultTitle = 'New Chat';
-      }
-    }
-  } catch (e) {}
-
-  return {
-    id: 'session-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
-    title: title || defaultTitle,
-    messages: [],
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-    contextUsed: 0,
-    enableThinking: false,   // Default OFF
-    enableWikiSearch: false, // Default OFF
-  };
-}
-
-/**
- * 根据发送消息的文本与图片生成会话标题。
- * 规则：
- * 1. 取文字部分（换行转空格，截取前 24 字符）；
- * 2. 如果只有图片（文字为空但图片数量 > 0），标题为 '[picture]'；
- * 3. 否则回退为默认标题（如 '新对话' 或 'New Chat'）。
- */
-export function generateSessionTitle(
-  text: string,
-  hasImages: boolean = false,
-  fallbackTitle: string = '新对话'
-): string {
-  const singleLineText = (text || '').replace(/\r?\n/g, ' ').trim();
-  if (singleLineText) {
-    return singleLineText.slice(0, 24);
-  }
-  if (hasImages) {
-    return '[picture]';
-  }
-  return fallbackTitle;
-}
-
-/**
- * 从消息列表中提取首条用户消息并生成会话标题。
- */
-export function deriveSessionTitleFromMessages(
-  messages: ChatMessage[],
-  fallbackTitle: string = '新对话'
-): string {
-  if (!Array.isArray(messages)) return fallbackTitle;
-  const firstUser = messages.find((m) => m.role === 'user');
-  if (!firstUser) return fallbackTitle;
-  const hasImages = Array.isArray(firstUser.images) && firstUser.images.length > 0;
-  return generateSessionTitle(firstUser.content, hasImages, fallbackTitle);
 }
 
 
