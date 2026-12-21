@@ -198,6 +198,7 @@ import { ocrService } from './ocr_service.js';
 import { folderIndexService } from './folder_index_service.js';
 import { embedService } from './embed_service.js';
 import { sessionService } from './session_service.js';
+import { handleStorageApi } from './storage_service.js';
 import { sendJson, deriveServiceState, formatPort } from './service_utils.js';
 /**
  * 受管服务统一退出注册表 —— 三重清理的前两层在这里收敛：
@@ -348,7 +349,7 @@ const server = http.createServer((req, res) => {
         Promise.resolve().then(() => translateService.getStatus()).catch(() => null),
         Promise.resolve().then(() => ocrService.getStatus()).catch(() => null),
       ]);
-      const wikiStatusStr = wikiService.isOnline ? 'running' : wikiService.isStarting ? 'starting' : 'stopped';
+      const wikiStatusStr = wikiService.deriveStatus();
       const sub = (() => { try { return subtitleService.getFullStatusPayload(); } catch { return null; } })();
       const embed = (() => { try { return embedService.status(); } catch { return null; } })();
       const subAsrPort = formatPort(sub?.asrPort);
@@ -357,12 +358,13 @@ const server = http.createServer((req, res) => {
         wiki: {
           state: deriveServiceState({ status: wikiStatusStr }),
           port: formatPort(wikiService.port),
-          enabled: Boolean(wikiService.enabled),
+          enabled: true,
         },
         model: {
           state: model ? deriveServiceState({ status: model.status }) : 'offline',
-          port: formatPort(model?.port),
+          port: model?.activeProvider === 'deepseek' ? null : formatPort(model?.port),
           activeEngine: model?.activeEngine || 'turbo-fieldfare',
+          activeProvider: model?.activeProvider || 'ttf',
         },
         asr: {
           state: asr
@@ -422,7 +424,7 @@ const server = http.createServer((req, res) => {
                 running: Boolean(embed.running),
                 loaded: Boolean(embed.model?.ready),
               })
-            : 'standby',
+            : 'offline',
           port: null,
         },
       });
@@ -439,6 +441,12 @@ const server = http.createServer((req, res) => {
   // 本地媒体资源存储 API（上传、按哈希寻址获取、持久化图片库）
   if (req.url.startsWith('/api/media/')) {
     mediaService.handleApi(req, res);
+    return;
+  }
+
+  // 统一存储空间统计与安全清理（模型、媒体、TTS 缓存、会话、索引、暂存残留）
+  if (req.url.startsWith('/api/storage/')) {
+    handleStorageApi(req, res).catch((err) => sendJson(res, 500, { error: err?.message || 'STORAGE_ERROR' }));
     return;
   }
 
@@ -497,6 +505,8 @@ server.on('listening', () => {
   subtitleService.init();
   // 快速翻译服务初始化（只装空闲回收定时器，不预加载任何模型）
   translateService.init();
+  // 绑定权威消息 ID 提供器，供 TTS 孤儿音频清理与存储页统计使用
+  ttsService.setMessageIdProvider(() => sessionService.getAllMessageIds());
   // 文字转语音服务初始化（按需加载，不在启动时拉起模型）
   ttsService.init();
   // 视觉文档识别服务初始化（按需加载）

@@ -25,6 +25,7 @@ import { fileURLToPath } from 'url';
 import { startWatchdog } from './watchdog.js';
 import { MapleModelDownloader, MapleRuntimeInstaller } from './maple_download.js';
 import { QwenQaModelDownloader } from './qwen_qa_download.js';
+import { IdleUnloadController, SingleflightRunner } from './idle_lifecycle.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,6 +36,44 @@ const HOME = os.homedir();
 
 const userConfigDir = path.join(HOME, 'Library', 'Application Support', 'SimpleUI');
 const CONFIG_FILE = path.join(userConfigDir, 'model_config.json');
+const SETTINGS_FILE = path.join(userConfigDir, 'settings.json');
+
+export const PROVIDER_TO_ENGINE = {
+  ttf: 'turbo-fieldfare',
+  local: 'turbo-fieldfare',
+  mference: 'mference',
+  maple: 'maple-mlx',
+  'qwen-qa': 'qwen-qa',
+};
+
+export const ENGINE_TO_PROVIDER = {
+  'turbo-fieldfare': 'ttf',
+  mference: 'mference',
+  'maple-mlx': 'maple',
+  'qwen-qa': 'qwen-qa',
+};
+
+/** 仅由 SimpleUI 全权托管的本地模型（Maple / Qwen 3.5 9B）启用「按需待命 + 闲置自动释放」 */
+export const MANAGED_ON_DEMAND_ENGINES = new Set(['maple-mlx', 'qwen-qa']);
+
+function readAppSettingsSafe() {
+  try {
+    if (!fs.existsSync(SETTINGS_FILE)) return null;
+    const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeActiveProvider(raw) {
+  if (raw === 'local' || raw === 'custom') return 'ttf';
+  if (raw === 'ttf' || raw === 'mference' || raw === 'maple' || raw === 'qwen-qa' || raw === 'deepseek') {
+    return raw;
+  }
+  return 'ttf';
+}
 
 // 兼容导出：TurboFieldfareBar 读取的 config.env
 const ENV_EXPORT_DIR = path.join(HOME, 'Library', 'Application Support', 'TurboFieldfare');
@@ -141,9 +180,10 @@ export const DEFAULT_MODEL_CONFIG = {
   qwenQaPromptCacheSize: 2,
   qwenQaThinking: false,
 
-  // 闲置自动重置
-  // 基础模型服务是「手动开启 + 保持常驻」的模型：不再做闲置自动退出（用户明确要求）。
-  // 保留字段是为了兼容历史配置，实际恒为 0。
+  // 闲置自动卸载（仅对 SimpleUI 全权托管的 maple-mlx / qwen-qa 生效，0 表示不自动释放）
+  idleUnloadMin: 30,
+
+  // 兼容历史配置字段（旧「自动重启」逻辑已移除）
   idleAutoResetMinutes: 0,
 };
 
@@ -331,9 +371,11 @@ function sanitizeConfig(partial) {
     out.mapleFlashHead = partial.mapleFlashHead === true || partial.mapleFlashHead === 'true';
   }
 
-  // 闲置重置
-  // idleAutoResetMinutes 已废弃：基础模型服务只由用户手动开关，不做定时退出。
-  // 这里刻意忽略外部写入，避免旧配置/旧前端把计时器又打开。
+  // 仅托管按需引擎（maple-mlx / qwen-qa）的闲置自动卸载时长（分钟，0 = 永不自动释放）
+  if (partial.idleUnloadMin !== undefined) {
+    const m = Number(partial.idleUnloadMin);
+    if (Number.isFinite(m) && m >= 0) out.idleUnloadMin = m;
+  }
 
   return out;
 }
@@ -373,8 +415,13 @@ class TtfService {
     this.lastActionAt = 0;
     this.watchdog = null;
     this.watchdogs = new Map();
-    this.idleTimer = null;
-    this.idleState = { hasHandled: false, inFlight: 0, lastFinishedAt: null };
+    this.startRunner = new SingleflightRunner();
+    this.idleController = new IdleUnloadController({
+      name: 'ModelService',
+      getTimeoutMin: () => Number(this.config.idleUnloadMin ?? 30),
+      isRunning: () => this.runningManagedEngine() !== null,
+      onIdle: () => this.stopManagedIdle(),
+    });
     // Maple MLX：运行时安装与权重下载（首次使用需要按需下载）
     this.mapleModelDownloader = null;
     this.mapleRuntimeInstaller = null;
@@ -401,6 +448,83 @@ class TtfService {
 
   isEngineEnabled(engine) {
     return Boolean(this.config[this.engineEnabledKey(engine)]);
+  }
+
+  isManagedOnDemand(engine) {
+    return MANAGED_ON_DEMAND_ENGINES.has(engine);
+  }
+
+  runningManagedEngine() {
+    for (const engine of MANAGED_ON_DEMAND_ENGINES) {
+      if (isPidAlive(this.readPid(engine))) return engine;
+    }
+    return null;
+  }
+
+  beginRequest(engine) {
+    if (this.isManagedOnDemand(engine)) {
+      this.idleController.beginRequest();
+    }
+  }
+
+  endRequest(engine) {
+    if (this.isManagedOnDemand(engine)) {
+      this.idleController.endRequest();
+    }
+  }
+
+  touchIdle(engine) {
+    if (this.isManagedOnDemand(engine)) {
+      this.idleController.touch();
+    }
+  }
+
+  async stopManagedIdle() {
+    const engine = this.runningManagedEngine();
+    if (!engine) return;
+    const minutes = Number(this.config.idleUnloadMin ?? 30);
+    const notice = `已闲置 ${minutes} 分钟，自动释放 ${engine} 显存回到待命状态 (standby)`;
+    console.log(`[ModelService] ${notice}`);
+    this.lastActionLog = notice;
+    this.lastActionAt = Date.now();
+    this.pendingOp = 'stop';
+    this.pendingOpEngine = engine;
+    try {
+      await this.stopEngine(engine);
+    } finally {
+      this.pendingOp = null;
+      this.pendingOpEngine = null;
+    }
+  }
+
+  async ensureRunning(engine) {
+    const target = engine || this.getActiveEngine();
+    if (isPidAlive(this.readPid(target)) && (await this.checkHealth(target))) {
+      this.touchIdle(target);
+      return { ok: true, existing: true, engine: target, port: this.portForEngine(target) };
+    }
+    return this.startRunner.run(target, async () => {
+      if (isPidAlive(this.readPid(target)) && (await this.checkHealth(target))) {
+        this.touchIdle(target);
+        return { ok: true, existing: true, engine: target, port: this.portForEngine(target) };
+      }
+      const startRes = await this.startService(target);
+      if (!startRes?.accepted) {
+        return { ok: false, error: startRes?.reason || 'start_failed', detail: this.lastActionLog };
+      }
+      // 等待进程进入 healthy 状态（最长 90s）
+      for (let i = 0; i < 180; i++) {
+        if (await this.checkHealth(target)) {
+          this.touchIdle(target);
+          return { ok: true, existing: false, engine: target, port: this.portForEngine(target) };
+        }
+        if (i >= 4 && !isPidAlive(this.readPid(target))) {
+          return { ok: false, error: 'process_exited', detail: this.lastActionLog };
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      return { ok: false, error: 'startup_timeout', detail: this.lastActionLog };
+    });
   }
 
   // ---- Maple MLX 托管资源（惰性构造：只有用到才建目录/对象） ----
@@ -607,6 +731,9 @@ class TtfService {
       vision: fs.existsSync(ttfVisionPath),
     };
     const ttfPort = Number(this.config.port) || 1235;
+    if (ttfStatus === 'stopped' && ttfChecks.repo && ttfChecks.binary && ttfChecks.model) {
+      ttfStatus = 'standby';
+    }
 
     // 2. 独立探测 Mference
     const mferencePid = this.readPid('mference');
@@ -630,6 +757,9 @@ class TtfService {
       vision: false,
     };
     const mferencePort = Number(this.config.mferencePort) || 1241;
+    if (mferenceStatus === 'stopped' && mferenceChecks.repo && mferenceChecks.binary && mferenceChecks.model) {
+      mferenceStatus = 'standby';
+    }
 
     // 3. 独立探测 Maple MLX
     const maplePid = this.readPid('maple-mlx');
@@ -654,6 +784,9 @@ class TtfService {
       model: mapleModelReady,
       vision: false,
     };
+    if (mapleStatus === 'stopped' && mapleChecks.repo && mapleChecks.binary && mapleChecks.model) {
+      mapleStatus = 'standby';
+    }
     const maplePort = Number(this.config.maplePort) || 1242;
     const mapleRuntime = this.getMapleRuntimeInstaller();
     const mapleDownload = this.getMapleModelDownloader();
@@ -700,6 +833,9 @@ class TtfService {
       // mlx-vlm 会加载 Qwen3.5 的视觉塔，支持图片输入
       vision: true,
     };
+    if (qwenQaStatus === 'stopped' && qwenQaChecks.repo && qwenQaChecks.binary && qwenQaChecks.model) {
+      qwenQaStatus = 'standby';
+    }
     const qwenQaPort = Number(this.config.qwenQaPort) || 1243;
     const qwenQaAssets = {
       runtime: {
@@ -780,28 +916,154 @@ class TtfService {
 
     const current = byEngine[activeEngine];
 
+    // 统一读取 settings.json 中的 activeProvider（兼容旧 custom/local 归一为 ttf）
+    const appSettings = readAppSettingsSafe();
+    const activeProvider = appSettings
+      ? normalizeActiveProvider(appSettings.apiProvider)
+      : (ENGINE_TO_PROVIDER[activeEngine] || 'ttf');
+    const dsCreds = this.resolveDeepSeekCredentials(appSettings);
+    const cacheKey = `${dsCreds.baseUrl}|${dsCreds.apiKey}`;
+    const cache = this._deepseekCache;
+    const now = Date.now();
+    const DEEPSEEK_CACHE_TTL_MS = 60 * 1000;
+
+    let deepseekDetail = 'missing_key';
+    let deepseekCheckedAt = null;
+    if (dsCreds.apiKey) {
+      if (cache && cache.key === cacheKey) {
+        deepseekDetail = cache.status;
+        deepseekCheckedAt = cache.checkedAt;
+        if (activeProvider === 'deepseek' && now - cache.checkedAt > DEEPSEEK_CACHE_TTL_MS && !this._deepseekChecking) {
+          this.checkDeepSeek({}, false).catch(() => {});
+        }
+      } else {
+        deepseekDetail = 'offline';
+        if (activeProvider === 'deepseek' && !this._deepseekChecking) {
+          this.checkDeepSeek({}, false).catch(() => {});
+        }
+      }
+    }
+
+    const deepseekState = {
+      status: this._deepseekChecking
+        ? 'loading'
+        : deepseekDetail === 'ok'
+        ? 'running'
+        : 'stopped',
+      detail: deepseekDetail,
+      configured: Boolean(dsCreds.apiKey),
+      checkedAt: deepseekCheckedAt,
+    };
+
+    // 顶层状态与端口严格跟随「当前选为对话使用的模型（activeProvider）」
+    const topStatus =
+      activeProvider === 'deepseek'
+        ? deepseekState.status
+        : (byEngine[PROVIDER_TO_ENGINE[activeProvider] || activeEngine] || current).status;
+    const topPort =
+      activeProvider === 'deepseek'
+        ? null
+        : (byEngine[PROVIDER_TO_ENGINE[activeProvider] || activeEngine] || current).port;
+
     return {
+      activeProvider,
       activeEngine,
       engine: activeEngine,
-      status: current.status,
-      port: current.port,
-      pid: current.pid,
+      status: topStatus,
+      port: topPort,
+      pid: activeProvider === 'deepseek' ? null : (byEngine[PROVIDER_TO_ENGINE[activeProvider] || activeEngine] || current).pid,
       projectDir: current.projectDir,
       modelPath: current.modelPath,
       projectUrl: current.projectUrl,
       checks: current.checks,
       enabled: current.enabled,
 
-      // 独立四服务数据（彻底独立，前端各取所需）
+      // 独立五模型源数据（本地四引擎 + 云端 DeepSeek 同级）
       ttf: byEngine['turbo-fieldfare'],
       mference: byEngine.mference,
       maple: byEngine['maple-mlx'],
       qwenQa: byEngine['qwen-qa'],
+      deepseek: deepseekState,
 
       lastActionAt: this.lastActionAt || undefined,
       lastActionLog: this.lastActionLog || undefined,
       config: this.publicConfig(),
     };
+  }
+
+  resolveDeepSeekCredentials(overrideOrSettings = null) {
+    const appSettings = overrideOrSettings && overrideOrSettings.deepseekConfig !== undefined
+      ? overrideOrSettings
+      : readAppSettingsSafe();
+    const override = overrideOrSettings && overrideOrSettings.deepseekConfig === undefined
+      ? overrideOrSettings
+      : {};
+    const rawKey =
+      (typeof override.apiKey === 'string' ? override.apiKey : '') ||
+      appSettings?.deepseekConfig?.apiKey ||
+      appSettings?.deepseekApiKey ||
+      '';
+    const rawUrl =
+      (typeof override.baseUrl === 'string' && override.baseUrl.trim() ? override.baseUrl : '') ||
+      appSettings?.deepseekConfig?.baseUrl ||
+      appSettings?.deepseekBaseUrl ||
+      'https://api.deepseek.com';
+    return {
+      apiKey: String(rawKey).trim(),
+      baseUrl: String(rawUrl).trim().replace(/\/+$/, '') || 'https://api.deepseek.com',
+    };
+  }
+
+  async checkDeepSeek(override = {}, force = false) {
+    const { apiKey, baseUrl } = this.resolveDeepSeekCredentials(override);
+    const now = Date.now();
+    const cacheKey = `${baseUrl}|${apiKey}`;
+    const DEEPSEEK_CACHE_TTL_MS = 60 * 1000;
+
+    if (!apiKey) {
+      const result = { ok: false, status: 'missing_key', checkedAt: now };
+      this._deepseekCache = { key: cacheKey, ...result };
+      return result;
+    }
+
+    if (!force && this._deepseekCache && this._deepseekCache.key === cacheKey && now - this._deepseekCache.checkedAt < DEEPSEEK_CACHE_TTL_MS) {
+      return {
+        ok: this._deepseekCache.ok,
+        status: this._deepseekCache.status,
+        checkedAt: this._deepseekCache.checkedAt,
+      };
+    }
+
+    if (this._deepseekChecking) {
+      return this._deepseekChecking;
+    }
+
+    this._deepseekChecking = (async () => {
+      try {
+        const res = await fetch(`${baseUrl}/models`, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+        let status = 'offline';
+        if (res.ok) status = 'ok';
+        else if (res.status === 401 || res.status === 403) status = 'auth_error';
+        const result = { ok: status === 'ok', status, checkedAt: Date.now() };
+        this._deepseekCache = { key: cacheKey, ...result };
+        return result;
+      } catch {
+        const result = { ok: false, status: 'offline', checkedAt: Date.now() };
+        this._deepseekCache = { key: cacheKey, ...result };
+        return result;
+      } finally {
+        this._deepseekChecking = null;
+      }
+    })();
+
+    return this._deepseekChecking;
   }
 
   ensureWatchdogs() {
@@ -831,112 +1093,12 @@ class TtfService {
 
   // ----------------------------- 闲置自动重置 -----------------------------
 
-  startIdleMonitor() {
-    if (this.idleTimer) return;
-    this.idleTimer = setInterval(() => {
-      Promise.resolve(this.checkIdleAutoReset()).catch(() => { /* ignore */ });
-    }, 2000);
-    this.idleTimer.unref();
-  }
-
-  stopIdleMonitor() {
-    if (this.idleTimer) {
-      clearInterval(this.idleTimer);
-      this.idleTimer = null;
-    }
-  }
-
-  parseLogTimestamp(line) {
-    const m = /^\[([^\]]+)\]/.exec(line);
-    if (!m) return null;
-    const ts = Date.parse(m[1]);
-    return Number.isFinite(ts) ? ts : null;
-  }
-
-  async checkIdleAutoReset() {
-    const minutes = Number(this.config.idleAutoResetMinutes) || 0;
-    if (minutes <= 0) return;
-    if (this.pendingOp) return;
-    if (!isPidAlive(this.readPid())) return;
-
-    const engine = this.getActiveEngine();
-    const { lines } = this.tailLog(engine, 5000);
-    let acceptedCount = 0;
-    let terminalCount = 0;
-    let latestTerminalAt = null;
-
-    if (engine === 'maple-mlx' || engine === 'qwen-qa') {
-      // mlx_lm.server 用的是 Python http.server 日志：请求在**响应结束时**才落一行
-      // `127.0.0.1 - - [02/Nov/2026 16:17:35] "POST /v1/chat/completions HTTP/1.1" 200 -`
-      // 所以「有这行 = 已完成」，不像 TTF/Mference 那样有 accepted/completed 两段。
-      for (const line of lines) {
-        if (!/"(POST|GET) \/v1\/(chat\/completions|completions|models)/.test(line)) continue;
-        if (!/"\s(200|4\d\d|5\d\d)\s/.test(line)) continue;
-        const m = /\[(\d{2})\/(\w{3})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})\]/.exec(line);
-        acceptedCount++;
-        terminalCount++;
-        if (m) {
-          const ts = Date.parse(`${m[2]} ${m[1]}, ${m[3]} ${m[4]}:${m[5]}:${m[6]}`);
-          if (Number.isFinite(ts) && (latestTerminalAt === null || ts > latestTerminalAt)) latestTerminalAt = ts;
-        }
-      }
-    } else {
-      for (const line of lines) {
-        if (!line.includes('] request ')) continue;
-        // 兼容 TTF 与 Mference 日志词汇
-        const isTerminal =
-          line.includes(' completed in ') ||
-          line.includes(' cancelled by client ') ||
-          line.includes(' cancelled streaming=') ||
-          line.includes(' failed phase=') ||
-          line.includes(' failed status=') ||
-          line.includes(' stream aborted');
-
-        if (line.includes(' accepted') || line.includes(' started streaming=')) {
-          acceptedCount++;
-        }
-        if (isTerminal) {
-          terminalCount++;
-          const ts = this.parseLogTimestamp(line);
-          if (ts && (latestTerminalAt === null || ts > latestTerminalAt)) latestTerminalAt = ts;
-        }
-      }
-    }
-
-    if (acceptedCount > 0) {
-      this.idleState.hasHandled = true;
-      this.idleState.inFlight = Math.max(0, acceptedCount - terminalCount);
-      if (latestTerminalAt !== null) {
-        this.idleState.lastFinishedAt = latestTerminalAt;
-      } else if (this.idleState.lastFinishedAt === null) {
-        this.idleState.lastFinishedAt = Date.now();
-      }
-    } else {
-      this.idleState = { hasHandled: false, inFlight: 0, lastFinishedAt: null };
-      return;
-    }
-
-    if (!this.idleState.hasHandled || this.idleState.inFlight > 0) return;
-    if (this.idleState.lastFinishedAt === null) return;
-
-    const elapsedMs = Date.now() - this.idleState.lastFinishedAt;
-    if (elapsedMs < minutes * 60 * 1000) return;
-
-    this.idleState = { hasHandled: false, inFlight: 0, lastFinishedAt: null };
-    const notice = `💤 [极低负载保护] 模型服务已闲置满 ${minutes} 分钟，正在自动平滑重置以释放显存与缓存...`;
-    console.log(`[ModelService] ${notice}`);
-    this.lastActionLog = notice;
-    this.lastActionAt = Date.now();
-    await this.restartService();
-
-    try {
-      fs.appendFileSync(this.getActiveMeta().logFile, `${notice}\n`);
-    } catch (e) { /* ignore */ }
-  }
-
   // ----------------------------- 启停动作 -----------------------------
 
   async stopEngine(engine) {
+    if (this.isManagedOnDemand(engine)) {
+      this.idleController.cancel();
+    }
     const meta = ENGINE_METADATA[engine];
     const script = this.findScript(engine);
     if (script) {
@@ -1020,6 +1182,9 @@ class TtfService {
 
     this.pendingOp = null;
     this.pendingOpEngine = null;
+    if (this.isManagedOnDemand(activeEngine)) {
+      this.idleController.touch();
+    }
     return { accepted: true };
   }
 
@@ -1081,6 +1246,7 @@ class TtfService {
     const oldEngine = this.getActiveEngine();
     const wasRunning = isPidAlive(this.readPid(oldEngine));
 
+    const prevIdleMin = Number(this.config.idleUnloadMin ?? 30);
     this.config = { ...this.config, ...clean };
     try {
       if (!fs.existsSync(userConfigDir)) fs.mkdirSync(userConfigDir, { recursive: true });
@@ -1091,15 +1257,17 @@ class TtfService {
 
     this.exportEnvFile();
 
-    const newEngine = this.getActiveEngine();
-    const engineChanged = oldEngine !== newEngine;
+    if (clean.idleUnloadMin !== undefined && Number(this.config.idleUnloadMin ?? 30) !== prevIdleMin) {
+      this.idleController.reschedule();
+    }
 
+    const newEngine = this.getActiveEngine();
+    const onlyIdleChanged = Object.keys(clean).every((k) => k === 'idleUnloadMin');
+
+    // 仅在目标引擎本身确实处于运行中且进程级字段发生变化时热重启使其生效；不意外强启已停止/待命的引擎
     let restarted = false;
-    if (restartIfRunning && (wasRunning || engineChanged)) {
-      if (engineChanged && wasRunning) {
-        await this.stopEngine(oldEngine);
-      }
-      await this.restartService();
+    if (restartIfRunning && !onlyIdleChanged && isPidAlive(this.readPid(newEngine))) {
+      await this.restartService(newEngine);
       restarted = true;
     }
 
@@ -1111,33 +1279,19 @@ class TtfService {
   }
 
   init() {
-    this.startIdleMonitor();
     this.ensureWatchdogs();
-    if (!this.config.enabled) {
-      console.log('[ModelService] auto-start disabled (enabled=false)');
+    const appSettings = readAppSettingsSafe();
+    if (appSettings && normalizeActiveProvider(appSettings.apiProvider) === 'deepseek') {
+      console.log('[ModelService] activeProvider is deepseek; checking cloud connectivity');
+      this.checkDeepSeek(appSettings, false).catch(() => {});
       return;
     }
     const target = this.getActiveEngine();
-    const isTargetEnabled = this.isEngineEnabled(target);
-    if (!isTargetEnabled) {
-      console.log(`[ModelService] auto-start disabled for ${target} (${this.engineEnabledKey(target)}=false)`);
-      return;
-    }
-    this.startService(target)
-      .then((r) => {
-        if (r && r.alreadyRunning) {
-          console.log(`[ModelService] ${target} already running, reused`);
-        } else if (r && r.accepted) {
-          console.log(`[ModelService] ${target} auto-start issued`);
-        } else {
-          console.log(`[ModelService] auto-start skipped: ${r && r.reason}`);
-        }
-      })
-      .catch((e) => console.error('[ModelService] auto-start failed:', e.message));
+    console.log(`[ModelService] 本地模型启动不自动加载（standby 待命模式），当前目标引擎: ${target}`);
   }
 
   shutdownSync() {
-    this.stopIdleMonitor();
+    this.idleController.cancel();
     for (const engine of ALL_ENGINES) {
       const pid = this.readPid(engine);
       if (isPidAlive(pid)) {
@@ -1147,6 +1301,7 @@ class TtfService {
   }
 
   shutdownForce() {
+    this.idleController.cancel();
     for (const engine of ALL_ENGINES) {
       const pid = this.readPid(engine);
       if (isPidAlive(pid)) {
@@ -1238,6 +1393,13 @@ class TtfService {
         return;
       }
 
+      if (pathname === '/deepseek/check' && req.method === 'POST') {
+        const body = await readBody().catch(() => ({}));
+        const result = await this.checkDeepSeek(body, true);
+        sendJson(200, { ...result, statusObj: await this.getStatus() });
+        return;
+      }
+
       if (pathname === '/start' && req.method === 'POST') {
         const body = await readBody().catch(() => ({}));
         const engine = body.engine || urlObj.searchParams.get('engine') || this.getActiveEngine();
@@ -1248,7 +1410,8 @@ class TtfService {
 
       if (pathname === '/stop' && req.method === 'POST') {
         const body = await readBody().catch(() => ({}));
-        const engine = body.engine || urlObj.searchParams.get('engine') || this.getActiveEngine();
+        const stopAll = body.engine === 'all' || body.all === true;
+        const engine = stopAll ? undefined : (body.engine || urlObj.searchParams.get('engine') || this.getActiveEngine());
         const r = await this.stopService(engine);
         sendJson(200, { ...r, status: await this.getStatus() });
         return;
@@ -1292,6 +1455,7 @@ class TtfService {
           runtime: {
             ready: runtime.ready(),
             dir: runtimeDir,
+            deletable: path.resolve(runtimeDir) === path.resolve(DEFAULT_MAPLE_RUNTIME_DIR),
             presentBytes: runtime.presentBytes(),
             totalBytes: runtime.state.totalBytes,
             state: runtime.status(),
@@ -1327,6 +1491,25 @@ class TtfService {
         return;
       }
 
+      if (pathname === '/maple/runtime/delete' && req.method === 'POST') {
+        const installer = this.getMapleRuntimeInstaller();
+        if (installer.state.active) {
+          sendJson(409, { ok: false, error: 'INSTALL_IN_PROGRESS', ...mapleState() });
+          return;
+        }
+        await this.stopEngine('maple-mlx');
+        const result = installer.uninstall({ allowedRoot: path.join(SUPPORT_DIR, 'runtimes') });
+        if (!result.ok) {
+          sendJson(result.error === 'CANNOT_DELETE_BUNDLED_RUNTIME' ? 403 : 500, {
+            ...result,
+            ...mapleState(),
+          });
+          return;
+        }
+        sendJson(200, { ok: true, ...mapleState() });
+        return;
+      }
+
       if (pathname === '/maple/download/start' && req.method === 'POST') {
         const dl = this.getMapleModelDownloader();
         if (!dl.state.active) {
@@ -1342,14 +1525,30 @@ class TtfService {
         return;
       }
 
+      if (pathname === '/maple/download/delete' && req.method === 'POST') {
+        const dl = this.getMapleModelDownloader();
+        if (dl.state.active) {
+          sendJson(409, { ok: false, error: 'DOWNLOAD_IN_PROGRESS', ...mapleState() });
+          return;
+        }
+        await this.stopEngine('maple-mlx');
+        const result = dl.uninstall();
+        if (!result.ok) {
+          sendJson(500, { ...result, ...mapleState() });
+          return;
+        }
+        sendJson(200, { ok: true, ...mapleState() });
+        return;
+      }
+
       // ---------------- Qwen 3.5 9B（问答引擎）托管资源 ----------------
-      // 运行时与 Maple 共用，所以这里没有 runtime/install 端点，只有权重下载。
+      // 运行时复用随包 TTS/OCR Python（含 mlx_vlm），这里只托管权重。
       const qwenQaState = () => {
         const model = this.getQwenQaModelDownloader();
         const { runtimeDir, modelDir } = this.qwenQaDirs();
         return {
           runtime: {
-            ready: this.getMapleRuntimeInstaller().ready(),
+            ready: fs.existsSync(path.join(runtimeDir, 'bin', 'python3')),
             dir: runtimeDir,
             shared: true,
           },
@@ -1380,6 +1579,22 @@ class TtfService {
       if (pathname === '/qwen-qa/download/cancel' && req.method === 'POST') {
         this.getQwenQaModelDownloader().cancel();
         sendJson(200, qwenQaState());
+        return;
+      }
+
+      if (pathname === '/qwen-qa/download/delete' && req.method === 'POST') {
+        const dl = this.getQwenQaModelDownloader();
+        if (dl.state.active) {
+          sendJson(409, { ok: false, error: 'DOWNLOAD_IN_PROGRESS', ...qwenQaState() });
+          return;
+        }
+        await this.stopEngine('qwen-qa');
+        const result = dl.uninstall({ allowedRoot: path.join(SUPPORT_DIR, 'models') });
+        if (!result.ok) {
+          sendJson(500, { ...result, ...qwenQaState() });
+          return;
+        }
+        sendJson(200, { ok: true, ...qwenQaState() });
         return;
       }
 

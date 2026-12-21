@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n';
+import { computePromptBudget } from '../utils/token';
 
 interface ContextRingProps {
   usedTokens: number;
   maxContext: number;
+  maxTokens?: number;
+  isGenerating?: boolean;
   placement?: 'top' | 'bottom' | 'left';
   showRemainingPercent?: boolean;
   showTooltip?: boolean;
@@ -12,6 +15,8 @@ interface ContextRingProps {
 export const ContextRing: React.FC<ContextRingProps> = ({
   usedTokens,
   maxContext,
+  maxTokens,
+  isGenerating = false,
   placement = 'top',
   showRemainingPercent = false,
   showTooltip = true,
@@ -19,33 +24,31 @@ export const ContextRing: React.FC<ContextRingProps> = ({
   const { t } = useI18n();
   const [isHovered, setIsHovered] = useState(false);
 
-  const safeMax = Math.max(1, maxContext || 32768);
+  // 1A：圆环以实际可用输入预算（总窗口 - 输出预留）为分母，避免「42% 就开始裁历史」的误导
+  const { maxContext: totalWindow, reservedOutputTokens, availablePromptBudget } =
+    computePromptBudget(maxContext, maxTokens);
   const safeUsed = Math.max(0, usedTokens || 0);
-  const percent = Math.min(100, (safeUsed / safeMax) * 100);
-  const remaining = Math.max(0, safeMax - safeUsed);
+  const percent = Math.min(100, (safeUsed / availablePromptBudget) * 100);
+  const remaining = Math.max(0, availablePromptBudget - safeUsed);
   const remainingPercent = Math.max(0, 100 - percent);
 
-  // SVG ring parameters (sleek 22px ring)
   const size = 22;
   const strokeWidth = 2.4;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (percent / 100) * circumference;
 
-  // Ring color depending on consumption
-  let progressColor = '#9ca3af'; // elegant zinc gray
+  let progressColor = '#9ca3af';
   if (percent > 90) {
-    progressColor = '#ef4444'; // Red warning
+    progressColor = '#ef4444';
   } else if (percent > 75) {
-    progressColor = '#f59e0b'; // Amber caution
+    progressColor = '#f59e0b';
   } else if (percent > 30) {
-    progressColor = '#60a5fa'; // Blue active
+    progressColor = '#60a5fa';
   }
 
   const formatTokens = (val: number): string => {
-    if (val >= 1000) {
-      return (val / 1000).toFixed(1) + 'K';
-    }
+    if (val >= 1000) return (val / 1000).toFixed(1) + 'K';
     return val.toLocaleString();
   };
 
@@ -72,7 +75,6 @@ export const ContextRing: React.FC<ContextRingProps> = ({
     >
       <div className="flex items-center gap-1.5">
         <svg width={size} height={size} className="transform -rotate-90 shrink-0">
-          {/* Background track circle */}
           <circle
             cx={size / 2}
             cy={size / 2}
@@ -81,7 +83,6 @@ export const ContextRing: React.FC<ContextRingProps> = ({
             strokeWidth={strokeWidth}
             className="stroke-black/15 dark:stroke-[#383a42]"
           />
-          {/* Active progress arc */}
           <circle
             cx={size / 2}
             cy={size / 2}
@@ -103,7 +104,6 @@ export const ContextRing: React.FC<ContextRingProps> = ({
         </span>
       </div>
 
-      {/* Floating Detailed Context Tooltip */}
       {showTooltip && isHovered && (
         <div className={`absolute ${getPlacementClass()} z-50 pointer-events-none`}>
           <div className="bg-white dark:bg-[#1e2025] text-zinc-900 dark:text-white text-[11px] font-sans px-3 py-2 rounded-xl shadow-2xl border border-black/10 dark:border-white/10 whitespace-nowrap animate-in fade-in zoom-in-95">
@@ -117,8 +117,16 @@ export const ContextRing: React.FC<ContextRingProps> = ({
               </span>
             </div>
             <div className="text-zinc-500 dark:text-zinc-400 font-mono text-[10px]">
-              {t('contextUsed')} {safeUsed.toLocaleString()} / {safeMax.toLocaleString()} ({percent.toFixed(1)}%)
+              {t('contextUsed')} {safeUsed.toLocaleString()} / {availablePromptBudget.toLocaleString()} ({percent.toFixed(1)}%)
             </div>
+            <div className="text-zinc-400 dark:text-zinc-500 font-mono text-[10px] mt-0.5">
+              {t('contextReservedOutput')}: {formatTokens(reservedOutputTokens)} · {t('contextTotalWindow')}: {formatTokens(totalWindow)}
+            </div>
+            {isGenerating && (
+              <div className="text-amber-600 dark:text-amber-400 text-[10px] mt-1">
+                {t('contextLiveTransientHint')}
+              </div>
+            )}
           </div>
         </div>
       )}

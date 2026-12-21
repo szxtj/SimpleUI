@@ -1,89 +1,4 @@
-import { ChatSession } from '../types/chat';
-
-/**
- * Extracts all referenced media filenames from all messages in the provided sessions.
- */
-export function extractReferencedMedia(sessions: ChatSession[]): Set<string> {
-  const referenced = new Set<string>();
-  for (const session of sessions) {
-    if (!session.messages) continue;
-    for (const msg of session.messages) {
-      if (!msg.images || msg.images.length === 0) continue;
-      for (const imgUrl of msg.images) {
-        const match = imgUrl.match(/\/api\/media\/([a-zA-Z0-9_\-\.]+)/);
-        if (match) {
-          referenced.add(match[1]);
-        }
-      }
-    }
-  }
-  return referenced;
-}
-
-/**
- * Requests the server to delete candidate media files if and only if they are no longer
- * referenced by any server session or any remaining draft attachments in the input box.
- *
- * Note: The backend MediaService automatically checks all authoritative server sessions
- * before deleting any file on disk.
- */
-export async function deleteUnreferencedMedia(
-  candidateUrlsOrFilenames: string[],
-  remainingDraftUrlsOrSessions: string[] | ChatSession[] = []
-): Promise<void> {
-  if (!candidateUrlsOrFilenames || candidateUrlsOrFilenames.length === 0) return;
-
-  const protectedUrls: string[] = [];
-  if (Array.isArray(remainingDraftUrlsOrSessions) && remainingDraftUrlsOrSessions.length > 0) {
-    const first = remainingDraftUrlsOrSessions[0];
-    if (typeof first === 'string') {
-      protectedUrls.push(...(remainingDraftUrlsOrSessions as string[]));
-    } else {
-      const refs = extractReferencedMedia(remainingDraftUrlsOrSessions as ChatSession[]);
-      protectedUrls.push(...Array.from(refs));
-    }
-  }
-
-  const protectedFilenames = new Set<string>();
-  for (const item of protectedUrls) {
-    if (!item) continue;
-    const match = item.match(/\/api\/media\/([a-zA-Z0-9_\-\.]+)/);
-    protectedFilenames.add(match ? match[1] : item);
-  }
-
-  const toDelete: string[] = [];
-  for (const item of candidateUrlsOrFilenames) {
-    if (!item) continue;
-    const match = item.match(/\/api\/media\/([a-zA-Z0-9_\-\.]+)/);
-    const filename = match ? match[1] : item;
-    if (!protectedFilenames.has(filename)) {
-      toDelete.push(filename);
-    }
-  }
-
-  if (toDelete.length === 0) return;
-
-  try {
-    const res = await fetch('/api/media/delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        filenames: toDelete,
-        protectedUrls: Array.from(protectedFilenames),
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.deleted) && data.deleted.length > 0) {
-        console.log(`[mediaCleanup] Deleted ${data.deleted.length} unreferenced draft media file(s)`);
-      }
-    }
-  } catch (err) {
-    console.warn('[mediaCleanup] Failed to delete media files from disk:', err);
-  }
-}
-
-/** 媒体目录的磁盘占用（orphan* = 未被任何会话引用、可以清理的部分） */
+/** 媒体目录的磁盘占用（orphan* = 超过宽限期且未被任何会话引用的文件） */
 export interface MediaStorageStats {
   mediaDir: string;
   fileCount: number;
@@ -92,14 +7,60 @@ export interface MediaStorageStats {
   orphanCount: number;
   orphanBytes: number;
   orphanMB: string;
+  protectedRecentCount?: number;
+  gracePeriodSeconds?: number;
 }
 
-export async function getMediaStats(): Promise<MediaStorageStats | null> {
+export interface StorageOverview {
+  totalBytes: number;
+  models: { dir: string; bytes: number; items: Array<{ name: string; bytes: number }> };
+  media: {
+    dir: string;
+    fileCount: number;
+    bytes: number;
+    orphanCount: number;
+    orphanBytes: number;
+    protectedRecentCount: number;
+    gracePeriodSeconds: number;
+  };
+  ttsOutput: {
+    dir: string;
+    fileCount: number;
+    bytes: number;
+    orphanCount: number;
+    orphanBytes: number;
+  };
+  sessions: { bytes: number };
+  folderIndex: { dir: string; bytes: number };
+  staging: { dirs: number; bytes: number };
+}
+
+export const DEFAULT_MEDIA_GC_GRACE_SECONDS = 300;
+
+export async function getMediaStats(
+  gracePeriodSeconds: number = DEFAULT_MEDIA_GC_GRACE_SECONDS
+): Promise<MediaStorageStats | null> {
   try {
-    const res = await fetch('/api/media/stats', { cache: 'no-store' });
+    const res = await fetch(`/api/media/stats?grace=${encodeURIComponent(String(gracePeriodSeconds))}`, {
+      cache: 'no-store',
+    });
     if (res.ok) return (await res.json()) as MediaStorageStats;
   } catch (err) {
     console.warn('[mediaCleanup] Failed to read media stats:', err);
+  }
+  return null;
+}
+
+export async function getStorageOverview(
+  gracePeriodSeconds: number = DEFAULT_MEDIA_GC_GRACE_SECONDS
+): Promise<StorageOverview | null> {
+  try {
+    const res = await fetch(`/api/storage/overview?grace=${encodeURIComponent(String(gracePeriodSeconds))}`, {
+      cache: 'no-store',
+    });
+    if (res.ok) return (await res.json()) as StorageOverview;
+  } catch (err) {
+    console.warn('[mediaCleanup] Failed to read storage overview:', err);
   }
   return null;
 }
@@ -115,15 +76,23 @@ export async function openMediaDir(): Promise<boolean> {
   return false;
 }
 
+/** 在访达里打开模型目录 */
+export async function openModelsDir(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/storage/open-models-dir', { method: 'POST' });
+    if (res.ok) return true;
+  } catch (err) {
+    console.warn('[mediaCleanup] Failed to open models folder:', err);
+  }
+  return false;
+}
+
 /**
- * 清理磁盘上不再被任何会话引用的图片。
- *
- * 只会由用户在设置里手动点「清理未使用图片」触发 —— **没有**任何自动调用方：
- * 不随启动、不随定时器、不随删除草稿运行。服务端还会再用权威会话列表做一次保护，
- * 因此被引用的图片不可能被这条路径删掉。
+ * 清理磁盘上不再被任何会话引用的图片（默认保留 5 分钟内刚上传的未发送草稿图）。
+ * 仅由用户在设置 → 存储手动触发；服务端会二次核对全部会话（含正文引用）。
  */
 export async function triggerMediaGC(
-  gracePeriodSeconds: number = 0
+  gracePeriodSeconds: number = DEFAULT_MEDIA_GC_GRACE_SECONDS
 ): Promise<{ deletedCount: number; freedMB: string } | null> {
   try {
     const res = await fetch('/api/media/gc', {
@@ -135,11 +104,52 @@ export async function triggerMediaGC(
       const data = await res.json();
       return {
         deletedCount: Number(data?.deletedCount) || 0,
-        freedMB: String(data?.freedMB ?? '0'),
+        freedMB: String(data?.freedMB ?? '0.00'),
       };
     }
   } catch (err) {
     console.warn('[mediaCleanup] Media cleanup request failed:', err);
+  }
+  return null;
+}
+
+/** 清理已删除消息/会话遗留的 TTS 音频缓存 */
+export async function cleanTtsOrphans(
+  gracePeriodSeconds: number = DEFAULT_MEDIA_GC_GRACE_SECONDS
+): Promise<{ deletedCount: number; freedMB: string; overview?: StorageOverview } | null> {
+  try {
+    const res = await fetch('/api/storage/clean-tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gracePeriodSeconds }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        deletedCount: Number(data?.deletedCount) || 0,
+        freedMB: String(data?.freedMB ?? '0.00'),
+        overview: data?.overview,
+      };
+    }
+  } catch (err) {
+    console.warn('[mediaCleanup] TTS cleanup request failed:', err);
+  }
+  return null;
+}
+
+/** 清理非活跃的下载暂存残留（.incoming/） */
+export async function cleanStaleStaging(): Promise<{ removedDirs: number; overview?: StorageOverview } | null> {
+  try {
+    const res = await fetch('/api/storage/clean-staging', { method: 'POST' });
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        removedDirs: Number(data?.removedDirs) || 0,
+        overview: data?.overview,
+      };
+    }
+  } catch (err) {
+    console.warn('[mediaCleanup] Staging cleanup request failed:', err);
   }
   return null;
 }

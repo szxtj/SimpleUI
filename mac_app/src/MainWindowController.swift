@@ -148,6 +148,7 @@ class TitleBarDragView: NSView {
 class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private var webView: WKWebView!
     private var navRetryCount = 0
+    private var pendingSettingsTab: String?
     private var dragView: TitleBarDragView!
     /// 窗口尺寸遮罩 + 双击缩放（与 Markdown 编辑器窗口共用，见 WindowResizeChrome）
     private var resizeChrome: WindowResizeChrome!
@@ -301,6 +302,10 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
     // MARK: - WKNavigationDelegate
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navRetryCount = 0
+        if let tabId = pendingSettingsTab {
+            pendingSettingsTab = nil
+            evaluateOpenSettingsTab(tabId)
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -341,6 +346,22 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
             win.alphaValue = 1.0
         }
         webView.evaluateJavaScript("window.reloadSessionsFromStorage && window.reloadSessionsFromStorage()") { _, _ in }
+    }
+
+    func openSettingsTab(_ tabId: String) {
+        showAndFocus()
+        if webView.isLoading || webView.url == nil {
+            pendingSettingsTab = tabId
+            return
+        }
+        evaluateOpenSettingsTab(tabId)
+    }
+
+    private func evaluateOpenSettingsTab(_ tabId: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [tabId]),
+              let jsonArray = String(data: data, encoding: .utf8) else { return }
+        let js = "(function(t){ window.openSettingsTab && window.openSettingsTab(t); })(\(jsonArray)[0]);"
+        webView.evaluateJavaScript(js) { _, _ in }
     }
 
     // MARK: - WKScriptMessageHandler

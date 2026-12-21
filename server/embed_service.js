@@ -5,6 +5,8 @@ import os from 'os';
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
 import { HF_SOURCES, writePidFile, clearPidFile, readPidFile, dirSize } from './service_utils.js';
+import { removeModelEntries } from './download_store.js';
+import { IdleUnloadController } from './idle_lifecycle.js';
 
 /**
  * EmbeddingGemma-2 端侧嵌入服务（独立工作进程承载，进程管理与 tts / ocr 同构）。
@@ -104,7 +106,13 @@ class EmbedService {
     this.lastUsed = 0;
     this.progress = null;     // 模型下载进度
     this.downloading = false;
-    this.idleTimer = null;
+    this.idleController = new IdleUnloadController({
+      name: 'Embed',
+      getTimeoutMin: () => IDLE_UNLOAD_MIN,
+      isRunning: () => this.workerAlive,
+      getExternalInFlight: () => this.pending.size,
+      onIdle: () => this.killWorker(),
+    });
   }
 
   get dir() { return modelDir(); }
@@ -255,11 +263,27 @@ class EmbedService {
     this.killWorker();
   }
 
-  killWorker(signal = 'SIGTERM') {
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
+  /** 卸载磁盘上的 EmbeddingGemma-2 模型文件（安全限定在模型目录内） */
+  async deleteModel() {
+    if (this.downloading) {
+      return { ok: false, error: 'DOWNLOAD_IN_PROGRESS' };
     }
+    await this.unload();
+    const relPaths = [...COMMON_FILES, ...TEXT_FILES, ...VISION_FILES];
+    const { removed } = removeModelEntries(this.dir, relPaths);
+    try {
+      const onnxDir = path.join(this.dir, 'onnx');
+      if (fs.existsSync(onnxDir) && fs.readdirSync(onnxDir).length === 0) fs.rmdirSync(onnxDir);
+      if (fs.existsSync(this.dir) && fs.readdirSync(this.dir).length === 0) fs.rmdirSync(this.dir);
+    } catch {
+      /* ignore */
+    }
+    this.progress = null;
+    return { ok: true, removed };
+  }
+
+  killWorker(signal = 'SIGTERM') {
+    this.idleController.cancel();
     if (this.child) {
       try { this.child.kill(signal); } catch {}
       this.child = null;
@@ -270,25 +294,7 @@ class EmbedService {
   /** 每次使用后调用：重置闲置计时；到点且无在途请求时杀掉工作进程 */
   touch() {
     this.lastUsed = Date.now();
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    const minutes = IDLE_UNLOAD_MIN;
-    if (minutes <= 0) return;
-    this.idleTimer = setTimeout(() => {
-      this.idleTimer = null;
-      if (!this.workerAlive) return;
-      if (this.pending.size > 0) {
-        this.touch();
-        return;
-      }
-      const idleMs = Date.now() - this.lastUsed;
-      if (idleMs < minutes * 60_000) {
-        this.touch();
-        return;
-      }
-      console.log(`[Embed] 闲置 ${minutes} 分钟，卸载嵌入模型`);
-      this.killWorker();
-    }, minutes * 60_000);
-    this.idleTimer.unref?.();
+    this.idleController.touch();
   }
 
   /** 统一退出链接口：杀工作进程 + 清计时器 */
@@ -357,9 +363,9 @@ class EmbedService {
       downloading: this.downloading,
       progress: p,
       // —— 卡片/状态栏用 ——
-      // idle：模型还没下载；loading：窗口打开后正在把模型读进内存；running：已驻留；
-      // standby：模型已下载但未驻留。
-      status: installed === 'none' ? 'idle' : loading ? 'loading' : this.workerAlive ? 'running' : 'standby',
+      // idle：模型未完整下载；loading：窗口打开后正在把模型读进内存；running：已驻留；
+      // standby：模型完整下载但未驻留。
+      status: loading ? 'loading' : this.workerAlive ? 'running' : installed === 'full' ? 'standby' : 'idle',
       running: this.workerAlive,
       loading,
       runtimeReady: true,

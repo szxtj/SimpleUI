@@ -19,7 +19,7 @@ import https from 'https';
 import path from 'path';
 import { spawn } from 'child_process';
 import { DOWNLOAD_ERROR, downloadError, classifyDownloadError } from './download_errors.js';
-import { ModelStaging, isModelReady, sweepStaleStaging } from './download_store.js';
+import { ModelStaging, isModelReady, sweepStaleStaging, removeModelEntries } from './download_store.js';
 
 export const MAPLE_REPO = 'deepgrove/maple-preview-2bit-mlx';
 export const MAPLE_MODEL_NAME = 'Maple Preview 20B-A1B (2-bit MLX)';
@@ -420,6 +420,38 @@ export class MapleModelDownloader {
     this.state.updatedAt = Date.now();
     return this.status();
   }
+
+  uninstall() {
+    if (this.state.active) {
+      return { ok: false, error: 'DOWNLOAD_IN_PROGRESS' };
+    }
+    const relPaths = MAPLE_FILES.map((f) => f.path);
+    const { removed } = removeModelEntries(this.modelDir, relPaths, {
+      stagingKeys: ['maple'],
+      markKeys: ['maple'],
+    });
+    try {
+      if (fs.existsSync(this.modelDir) && fs.readdirSync(this.modelDir).length === 0) {
+        fs.rmdirSync(this.modelDir);
+      }
+    } catch {
+      /* ignore */
+    }
+    this.state = {
+      ...this.state,
+      active: false,
+      phase: 'idle',
+      currentFile: '',
+      downloadedBytes: 0,
+      progressPercent: 0,
+      speedBps: 0,
+      etaSeconds: null,
+      error: null,
+      errorCode: null,
+      updatedAt: Date.now(),
+    };
+    return { ok: true, removed };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -683,5 +715,42 @@ export class MapleRuntimeInstaller {
     this.state.active = false;
     this.state.updatedAt = Date.now();
     return this.status();
+  }
+
+  uninstall({ allowedRoot } = {}) {
+    if (this.state.active) {
+      return { ok: false, error: 'INSTALL_IN_PROGRESS' };
+    }
+    if (allowedRoot) {
+      const absRoot = path.resolve(allowedRoot);
+      const absTarget = path.resolve(this.runtimeDir);
+      if (absTarget === absRoot || !absTarget.startsWith(absRoot + path.sep)) {
+        return { ok: false, error: 'CANNOT_DELETE_BUNDLED_RUNTIME' };
+      }
+    }
+    try {
+      if (fs.existsSync(this.runtimeDir)) {
+        fs.rmSync(this.runtimeDir, { recursive: true, force: true });
+      }
+    } catch (e) {
+      return { ok: false, error: e.message || 'DELETE_FAILED' };
+    }
+    this._sizeCache = null;
+    this.state = {
+      ...this.state,
+      active: false,
+      phase: 'idle',
+      step: '',
+      stepLabel: '',
+      downloadedBytes: 0,
+      progressPercent: 0,
+      speedBps: 0,
+      etaSeconds: null,
+      error: null,
+      errorCode: null,
+      logTail: '',
+      updatedAt: Date.now(),
+    };
+    return { ok: true };
   }
 }

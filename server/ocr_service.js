@@ -29,7 +29,8 @@ import { fileURLToPath } from 'url';
 import { startWatchdog } from './watchdog.js';
 import { formatBytes } from './format_bytes.js';
 import { DOWNLOAD_ERROR, downloadError, classifyDownloadError } from './download_errors.js';
-import { ModelStaging, sweepStaleStaging } from './download_store.js';
+import { ModelStaging, sweepStaleStaging, removeModelEntries } from './download_store.js';
+import { IdleUnloadController } from './idle_lifecycle.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -137,9 +138,14 @@ class OcrService {
     this.proc = null;
     this.starting = null;
     this.config = { ...DEFAULT_CONFIG };
-    this.lastUsedAt = 0;
     this.inFlight = 0;
-    this.idleTimer = null;
+    this.idleController = new IdleUnloadController({
+      name: 'OCR',
+      getTimeoutMin: () => Number(this.config.idleUnloadMin) || 0,
+      isRunning: () => this.isRunning(),
+      getExternalInFlight: () => this.inFlight,
+      onIdle: () => this.stop(),
+    });
     this.watchdog = null;
     this.loadError = null;
     this.downloadAbortController = null;
@@ -874,26 +880,7 @@ class OcrService {
   }
 
   touch() {
-    this.lastUsedAt = Date.now();
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    const minutes = Number(this.config.idleUnloadMin) || 0;
-    if (minutes <= 0) return;
-    this.idleTimer = setTimeout(() => {
-      this.idleTimer = null;
-      if (!this.isRunning()) return;
-      if (this.inFlight > 0) {
-        this.touch();
-        return;
-      }
-      const idleMs = Date.now() - this.lastUsedAt;
-      if (idleMs < minutes * 60_000) {
-        this.touch();
-        return;
-      }
-      console.log(`[OCR] 闲置 ${minutes} 分钟，卸载模型并停止服务`);
-      this.stop();
-    }, minutes * 60_000);
-    this.idleTimer.unref?.();
+    this.idleController.touch();
   }
 
   stop() {
@@ -905,14 +892,11 @@ class OcrService {
     }
     this.proc = null;
     clearPid();
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
-    }
+    this.idleController.cancel();
   }
 
   shutdownSync() {
-    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleController.cancel();
     const pid = this.proc?.pid || readPid();
     if (isPidAlive(pid)) {
       try {
@@ -923,7 +907,7 @@ class OcrService {
   }
 
   shutdownForce() {
-    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleController.cancel();
     const pid = this.proc?.pid || readPid();
     if (isPidAlive(pid)) {
       try {
@@ -1093,7 +1077,7 @@ class OcrService {
           ...(body.idleUnloadMin !== undefined ? { idleUnloadMin: Math.max(0, Number(body.idleUnloadMin) || 0) } : {}),
         };
         this.saveConfig();
-        if (this.isRunning()) this.touch();
+        this.idleController.reschedule();
         sendJson(200, { ok: true, config: { ...this.config } });
         return;
       }
@@ -1111,6 +1095,35 @@ class OcrService {
       if (pathname === '/download/cancel' && req.method === 'POST') {
         const state = this.cancelDownload();
         sendJson(200, { ok: true, downloadState: state });
+        return;
+      }
+      if (pathname === '/delete' && req.method === 'POST') {
+        if (this.download.active) {
+          sendJson(409, { ok: false, error: 'DOWNLOAD_IN_PROGRESS' });
+          return;
+        }
+        this.stop();
+        const { removed } = removeModelEntries(
+          MODEL_DIR,
+          MODEL_FILES.map((f) => f.path),
+          { stagingKeys: [MODEL_KEY], markKeys: [MODEL_KEY] }
+        );
+        try {
+          if (fs.existsSync(MODEL_DIR) && fs.readdirSync(MODEL_DIR).length === 0) fs.rmdirSync(MODEL_DIR);
+        } catch {}
+        this.download = {
+          ...this.download,
+          active: false,
+          phase: 'idle',
+          currentFile: '',
+          downloadedBytes: 0,
+          progressPercent: 0,
+          speedBps: 0,
+          etaSeconds: null,
+          error: null,
+          updatedAt: Date.now(),
+        };
+        sendJson(200, { ok: true, removed, model: this.modelStatus() });
         return;
       }
       if (pathname === '/open-dir' && req.method === 'POST') {

@@ -74,6 +74,62 @@ export function clearReadyMark(modelDir, key) {
   }
 }
 
+/** 校验 target 严格位于 root 目录内（防止路径穿越或误删根目录本身/父目录） */
+export function isPathInside(root, target) {
+  const absRoot = path.resolve(root);
+  const absTarget = path.resolve(target);
+  return absTarget !== absRoot && absTarget.startsWith(absRoot + path.sep);
+}
+
+/**
+ * 安全删除模型目录内的指定相对路径、暂存目录与封条，以及对应 .part / .tmp 残留。
+ * 若目录因此变空，不删根目录本身（由调用方决定）。
+ */
+export function removeModelEntries(baseDir, relPaths = [], { stagingKeys = [], markKeys = [] } = {}) {
+  const resolvedBase = realModelDir(baseDir);
+  let removed = 0;
+  for (const rel of relPaths) {
+    if (!rel || typeof rel !== 'string') continue;
+    const candidates = [rel, `${rel}.part`, `${rel}.tmp`, `${rel}.download`];
+    for (const c of candidates) {
+      const target = path.resolve(resolvedBase, c);
+      if (!isPathInside(resolvedBase, target)) continue;
+      try {
+        if (fs.existsSync(target)) {
+          fs.rmSync(target, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  for (const k of markKeys) clearReadyMark(resolvedBase, k);
+  for (const k of stagingKeys) {
+    const sdir = stagingDir(resolvedBase, k);
+    if (isPathInside(resolvedBase, sdir)) {
+      try {
+        if (fs.existsSync(sdir)) {
+          fs.rmSync(sdir, { recursive: true, force: true });
+          removed += 1;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  // 清理空的 .incoming 目录
+  try {
+    const root = stagingRoot(resolvedBase);
+    if (isPathInside(resolvedBase, root) && fs.existsSync(root) && fs.readdirSync(root).length === 0) {
+      fs.rmdirSync(root);
+    }
+  } catch {
+    // ignore
+  }
+  return { removed };
+}
+
 /**
  * 判断「这个模型是否已完整就绪」。
  *
@@ -127,23 +183,69 @@ function slotId(modelDir, key) {
   return `${modelDir}|${key}`;
 }
 
-/** 清理陈旧暂存区：没有锁、且最近修改超过 maxAge 的目录（崩溃残留） */
-export function sweepStaleStaging(modelDir, { maxAgeMs = 7 * 24 * 3600 * 1000 } = {}) {
+/** 统计可清理的陈旧暂存区字节数（跳过正在进行中的下载） */
+export function measureStaleStaging(modelDir, { maxAgeMs = 7 * 24 * 3600 * 1000 } = {}) {
   const root = stagingRoot(modelDir);
-  let removed = 0;
+  const resolvedBase = realModelDir(modelDir);
+  let bytes = 0;
+  let dirs = 0;
+  const walkSize = (p) => {
+    let total = 0;
+    try {
+      for (const e of fs.readdirSync(p, { withFileTypes: true })) {
+        const full = path.join(p, e.name);
+        if (e.isDirectory()) total += walkSize(full);
+        else if (e.isFile()) {
+          try { total += fs.statSync(full).size; } catch {}
+        }
+      }
+    } catch {}
+    return total;
+  };
   try {
-    if (!fs.existsSync(root)) return 0;
+    if (!fs.existsSync(root)) return { dirs: 0, bytes: 0 };
     for (const name of fs.readdirSync(root)) {
+      const slot = slotId(resolvedBase, name);
+      if (ACTIVE.get(slot)?.locked) continue;
       const dir = path.join(root, name);
       const lock = path.join(dir, LOCK_FILE);
-      if (fs.existsSync(lock) && lockOwner(lock).alive) continue; // 有活下载在跑
+      if (fs.existsSync(lock) && lockOwner(lock).alive && lockOwner(lock).pid !== process.pid) continue;
       let newest = 0;
       try {
         newest = fs.statSync(dir).mtimeMs;
       } catch {
         continue;
       }
-      if (Date.now() - newest < maxAgeMs) continue; // 还年轻，留给下次续传
+      if (maxAgeMs > 0 && Date.now() - newest < maxAgeMs) continue;
+      dirs += 1;
+      bytes += walkSize(dir);
+    }
+  } catch {
+    // ignore
+  }
+  return { dirs, bytes };
+}
+
+/** 清理陈旧暂存区：没有锁、且最近修改超过 maxAge 的目录（崩溃残留） */
+export function sweepStaleStaging(modelDir, { maxAgeMs = 7 * 24 * 3600 * 1000 } = {}) {
+  const root = stagingRoot(modelDir);
+  const resolvedBase = realModelDir(modelDir);
+  let removed = 0;
+  try {
+    if (!fs.existsSync(root)) return 0;
+    for (const name of fs.readdirSync(root)) {
+      const slot = slotId(resolvedBase, name);
+      if (ACTIVE.get(slot)?.locked) continue; // 本进程内正在下载
+      const dir = path.join(root, name);
+      const lock = path.join(dir, LOCK_FILE);
+      if (fs.existsSync(lock) && lockOwner(lock).alive && lockOwner(lock).pid !== process.pid) continue; // 其它进程活下载在跑
+      let newest = 0;
+      try {
+        newest = fs.statSync(dir).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (maxAgeMs > 0 && Date.now() - newest < maxAgeMs) continue; // 还年轻，留给下次续传
       try {
         fs.rmSync(dir, { recursive: true, force: true });
         removed += 1;

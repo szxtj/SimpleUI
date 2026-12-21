@@ -9,7 +9,6 @@ import { useI18n } from '../i18n';
  * 保证「为什么看不了」在任何入口都是同一句话、同一个样子。
  */
 export const KbUnavailable: React.FC<{ wikiEnabled?: boolean; className?: string }> = ({
-  wikiEnabled = true,
   className = '',
 }) => {
   const { t } = useI18n();
@@ -21,7 +20,7 @@ export const KbUnavailable: React.FC<{ wikiEnabled?: boolean; className?: string
         <BookX className="w-5 h-5" />
       </div>
       <span className="max-w-[260px] leading-relaxed">
-        {wikiEnabled ? t('wikiPanelNotReady') : t('wikiPanelServiceOff')}
+        {t('wikiPanelNotReady')}
       </span>
     </div>
   );

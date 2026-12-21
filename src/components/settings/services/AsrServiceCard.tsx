@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Mic, ShieldCheck, ChevronDown, Check, Loader2, Download, FolderOpen } from 'lucide-react';
+import { Mic, ShieldCheck, ChevronDown, Loader2, Download } from 'lucide-react';
 import type {
   AsrServiceStatus,
   AsrEngineId,
@@ -8,13 +8,23 @@ import type {
 } from '../../../types/chat';
 import { ASRServiceAPI } from '../../../services/api';
 import {
-  SERVICE_STATE_CARD_DOT_CLASS,
-  SERVICE_STATE_CARD_TEXT_CLASS,
   deriveServiceState,
   formatServiceStateText,
 } from '../../../utils/serviceState';
 import { DownloadProgressBanner } from '../DownloadProgressBanner';
-import { CardResetButton, IdleTimeoutSelector, type TranslateFn } from './shared';
+import {
+  SERVICE_ACCENTS,
+  ServiceCard,
+  ServiceCardHeader,
+  ServiceBanner,
+  ServiceAssetRow,
+  ServicePrimaryButton,
+  ServiceFooterBar,
+  IdleTimeoutSelector,
+  type TranslateFn,
+} from './shared';
+
+const ACCENT = 'violet' as const;
 
 const ASR_CARD_DEFAULTS = {
   idleUnloadMin: 30,
@@ -228,56 +238,36 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
       })
     : 'offline';
 
-  return (
-    <div className="p-5 rounded-2xl bg-white dark:bg-[#202127] border border-black/5 dark:border-white/5 space-y-4 shadow-xs">
-      {/* 头部：标题 + 引擎徽标 + 运行状态指示 */}
-      <div className="flex items-start justify-between mb-2.5">
-        <div className="flex items-center gap-2 pt-0.5">
-          <Mic className="w-4 h-4 text-violet-600 dark:text-violet-400 flex-shrink-0" />
-          <span className="font-semibold text-xs text-[#1f2328] dark:text-[#f1f3f7]">
-            {t('asrServiceTitle')}
-          </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md font-mono bg-violet-500/10 text-violet-600 dark:text-violet-400 font-medium">
-            {asrStatus?.model?.shortName ?? t('asrEngineTag')}
-          </span>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <span
-              className={`w-2 h-2 rounded-full flex-shrink-0 ${SERVICE_STATE_CARD_DOT_CLASS[cardState]}`}
-            />
-            <span className={SERVICE_STATE_CARD_TEXT_CLASS[cardState]}>
-              {formatServiceStateText(cardState, t, asrStatus?.port)}
-            </span>
-          </div>
-          <span className="text-[10px] text-zinc-400 dark:text-zinc-500 text-right leading-tight select-none">
-            {asrDownload?.active
-              ? `${t('asrDetailDownloading')} (${(asrDownload.progressPercent || 0).toFixed(1)}%)`
-              : asrStatus?.status === 'loading'
-              ? t('asrDetailLoading')
-              : asrStatus?.running
-              ? t('asrDetailActive')
-              : isAsrModelReady
-              ? t('asrDetailStandby')
-              : t('asrDetailMissing')}
-          </span>
-        </div>
-      </div>
+  const palette = SERVICE_ACCENTS[ACCENT];
 
-      {/* 功能定位与快捷键横幅 */}
-      <div className="flex items-center justify-between gap-2 mb-3 px-2.5 py-2 rounded-lg bg-violet-500/5 dark:bg-violet-500/10 border border-violet-500/20">
-        <div className="min-w-0">
-          <div className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200">
-            {t('asrServiceLifecycleTitle')}
-          </div>
-          <div className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-snug">
-            {t('asrServiceLifecycleHint')}
-          </div>
-        </div>
-        <kbd className="flex-shrink-0 px-2 py-1 rounded-md border border-black/10 dark:border-white/15 bg-white dark:bg-[#202127] text-[10px] font-mono text-zinc-700 dark:text-zinc-200 whitespace-nowrap shadow-sm">
-          {t('asrHotkeyTrigger')}
-        </kbd>
-      </div>
+  return (
+    <ServiceCard>
+      <ServiceCardHeader
+        icon={<Mic className="w-4 h-4" />}
+        title={t('asrServiceTitle')}
+        tag={asrStatus?.model?.shortName ?? t('asrEngineTag')}
+        accent={ACCENT}
+        state={cardState}
+        stateText={formatServiceStateText(cardState, t, asrStatus?.port)}
+        sublabel={
+          asrDownload?.active
+            ? `${t('asrDetailDownloading')} (${(asrDownload.progressPercent || 0).toFixed(1)}%)`
+            : asrStatus?.status === 'loading'
+            ? t('asrDetailLoading')
+            : asrStatus?.running
+            ? t('asrDetailActive')
+            : isAsrModelReady
+            ? t('asrDetailStandby')
+            : t('asrDetailMissing')
+        }
+      />
+
+      <ServiceBanner
+        accent={ACCENT}
+        title={t('asrServiceLifecycleTitle')}
+        description={t('asrServiceLifecycleHint')}
+        hotkey={t('asrHotkeyTrigger')}
+      />
 
       {/* 识别引擎切换（写配置即生效，运行中会重启） */}
       <div className="space-y-1.5 mb-3">
@@ -325,7 +315,7 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
                     className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                      ready ? 'bg-emerald-500' : 'bg-amber-500'
+                      ready ? 'bg-emerald-500' : 'bg-red-500'
                     }`}
                   />
                   <span
@@ -348,87 +338,46 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
       </div>
 
       {/* 内置运行环境与模型状态 */}
-      <div className="space-y-2 mb-3">
-        <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white dark:bg-[#202127] border border-black/5 dark:border-white/5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                asrStatus?.checks?.binary ? 'bg-emerald-500' : 'bg-red-500'
-              }`}
-            />
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200 truncate">
-                {t('runtimeLabel')}
-              </div>
-              <div className="text-[10px] text-zinc-400 dark:text-zinc-500 truncate">
-                {activeAsrEngine === 'qwen3' ? t('asrRuntimeDescQwen3') : t('asrRuntimeDesc')}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
-            {asrStatus?.checks?.binary ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-medium">
-                <Check className="w-3 h-3" />
-                <span>{t('runtimeBundledReady')}</span>
-              </span>
-            ) : (
-              <span className="text-[10px] text-red-500 font-medium">{t('runtimeMissing')}</span>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white dark:bg-[#202127] border border-black/5 dark:border-white/5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                isAsrModelReady
-                  ? 'bg-emerald-500'
-                  : isAsrDownloading
-                  ? 'bg-violet-500 animate-pulse'
-                  : 'bg-red-500'
-              }`}
-            />
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200 truncate">
-                {asrStatus?.model?.shortName ?? t('asrModelLabel')}
-              </div>
-              <div className="text-[10px] text-zinc-400 dark:text-zinc-500 font-mono truncate">
-                {[
-                  asrStatus?.model?.sizeDesc,
-                  asrStatus?.model?.format,
-                  asrStatus?.model?.sharedWithSubtitles ? t('asrModelSharedWithSubtitles') : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
-            {isAsrModelReady ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-medium">
-                <Check className="w-3 h-3" />
-                <span>{t('asrModelReady')}</span>
-              </span>
-            ) : isAsrDownloading ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-500/10 text-violet-600 dark:text-violet-400 text-[10px] font-medium">
-                <Loader2 className="w-3 h-3 animate-spin" />
-                <span>{t('asrDownloading')}</span>
-              </span>
-            ) : (
-              <>
-                <span className="text-[10px] text-red-500 font-medium">{t('asrModelMissing')}</span>
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={handleDownload}
-                  className="px-2 py-1 rounded-md text-[11px] font-medium transition-all active:scale-95 disabled:opacity-50 text-white bg-violet-600 hover:bg-violet-500 cursor-pointer"
-                >
-                  {t('asrDownloadBtn')}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+      <div className="space-y-2">
+        <ServiceAssetRow
+          accent={ACCENT}
+          title={t('runtimeLabel')}
+          subtitle={activeAsrEngine === 'qwen3' ? t('asrRuntimeDescQwen3') : t('asrRuntimeDesc')}
+          ready={Boolean(asrStatus?.checks?.binary)}
+          readyLabel={t('runtimeBundledReady')}
+          missingLabel={t('runtimeMissing')}
+        />
+        <ServiceAssetRow
+          accent={ACCENT}
+          title={asrStatus?.model?.shortName ?? t('asrModelLabel')}
+          subtitle={[
+            asrStatus?.model?.sizeDesc,
+            asrStatus?.model?.format,
+            asrStatus?.model?.sharedWithSubtitles ? t('asrModelSharedWithSubtitles') : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          ready={isAsrModelReady}
+          loading={isAsrDownloading}
+          readyLabel={t('asrModelReady')}
+          loadingLabel={t('asrDownloading')}
+          missingLabel={t('asrModelMissing')}
+          downloadLabel={t('asrDownloadBtn')}
+          onDownload={handleDownload}
+          uninstallShared={activeAsrEngine === 'r2t2'}
+          busy={busy !== null}
+          t={t}
+          onUninstall={async () => {
+            setBusy('delete');
+            try {
+              const res = await ASRServiceAPI.deleteModel(activeAsrEngine);
+              if (!res.ok) showMsg({ text: t('modelUninstallFailed'), isError: true });
+              await Promise.all([onRefresh(), onRefreshSubtitles()]);
+            } finally {
+              setBusy(null);
+            }
+          }}
+        />
       </div>
 
       {/* 自动测速与实时下载进度面板 */}
@@ -459,59 +408,48 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
       )}
 
       {/* 默认配置项：内存闲置释放 */}
-      <div className="mb-3">
-        <IdleTimeoutSelector
-          value={form.idleUnloadMin ?? asrStatus?.idleUnloadMin ?? 30}
-          onChange={(min) => setForm((prev) => ({ ...prev, idleUnloadMin: min }))}
-          disabled={busy !== null || applying}
-          t={t}
-        />
-      </div>
+      <IdleTimeoutSelector
+        accent={ACCENT}
+        value={form.idleUnloadMin ?? asrStatus?.idleUnloadMin ?? 30}
+        onChange={(min) => setForm((prev) => ({ ...prev, idleUnloadMin: min }))}
+        disabled={busy !== null || applying}
+        t={t}
+      />
 
-      {/* 保存配置按钮与反馈 */}
-      <div className="mb-3 flex items-center justify-between">
-        <button
-          type="button"
-          disabled={busy !== null || applying}
-          onClick={handleApply}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-violet-600 hover:bg-violet-500 active:scale-[0.98] disabled:opacity-50 text-white font-medium shadow-sm transition-all cursor-pointer"
-        >
-          {applying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-          <span>{applying ? t('asrApplying') : t('asrApplyBtn')}</span>
-        </button>
-        {msg && (
-          <span
-            className={`text-xs ${
-              msg.isError ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'
-            }`}
-          >
-            {msg.text}
-          </span>
-        )}
-      </div>
+      {msg && (
+        <div className={`text-[11px] ${msg.isError ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400 font-medium'}`}>
+          {msg.text}
+        </div>
+      )}
 
-      {/* 快捷动作按钮栏 */}
-      <div className="mt-3 flex items-center gap-2 mb-3">
-        {!isAsrModelReady && !isAsrDownloading && (
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={handleDownload}
-            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 active:scale-95 text-white text-xs font-medium transition-all shadow-sm cursor-pointer disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{t('asrDownloadBtn')}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => ASRServiceAPI.openModelsDir()}
-          className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 border border-black/10 dark:border-white/10 text-xs font-medium transition-all active:scale-95 cursor-pointer"
-        >
-          <FolderOpen className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-          <span>{t('asrOpenModelsDirBtn')}</span>
-        </button>
-      </div>
+      <ServicePrimaryButton
+        accent={ACCENT}
+        disabled={busy !== null}
+        loading={applying}
+        onClick={handleApply}
+      >
+        {applying ? t('asrApplying') : t('asrApplyBtn')}
+      </ServicePrimaryButton>
+
+      <ServiceFooterBar
+        onReset={handleReset}
+        onOpenModelsDir={() => ASRServiceAPI.openModelsDir()}
+        openModelsDirLabel={t('asrOpenModelsDirBtn')}
+        extraRight={
+          !isAsrModelReady && !isAsrDownloading ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={handleDownload}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all active:scale-95 disabled:opacity-50 cursor-pointer ${palette.btn}`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t('asrDownloadBtn')}</span>
+            </button>
+          ) : undefined
+        }
+        t={t}
+      />
 
       {/* 权限（麦克风 / 辅助功能 / 输入监控） */}
       <div className="pt-3 border-t border-black/5 dark:border-white/5">
@@ -597,8 +535,6 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
           </pre>
         )}
       </div>
-
-      <CardResetButton onClick={handleReset} t={t} />
-    </div>
+    </ServiceCard>
   );
 };

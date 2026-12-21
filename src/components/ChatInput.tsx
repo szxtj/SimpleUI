@@ -21,6 +21,7 @@ interface ChatInputProps {
   onStop: () => void;
   usedTokens: number;
   maxContext: number;
+  maxTokens?: number;
   enableThinking: boolean;
   setEnableThinking: (val: boolean) => void;
   visionReady: boolean;
@@ -43,6 +44,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onStop,
   usedTokens,
   maxContext,
+  maxTokens,
   enableThinking,
   setEnableThinking,
   visionReady,
@@ -167,24 +169,22 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           {/* 思考 / 快速 切换：主窗与浮窗共用 ThinkingToggle，锁定逻辑只此一份 */}
           <ThinkingToggle provider={provider} thinking={enableThinking} onToggle={setEnableThinking} />
 
-          {/* Offline Wiki Knowledge Toggle Button — 按钮始终渲染（大窗/小窗统一口径）：
-              仅服务总开关关闭或 ZIM 未就绪时置灰；DeepSeek 同样可用（规划由当前 chat model 担任） */}
-          <button
-            type="button"
-            onClick={() => !wikiBtn.disabled && setEnableWikiSearch?.(!enableWikiSearch)}
-            disabled={wikiBtn.disabled}
-            className={`flex items-center gap-1.5 px-2 cq-md:px-3 py-1.5 rounded-full text-xs font-medium transition-all active:scale-95 border flex-shrink-0 ${
-              wikiBtn.disabled
-                ? 'opacity-40 cursor-not-allowed bg-black/5 text-zinc-400 dark:bg-white/5 dark:text-zinc-500 border-transparent'
-                : enableWikiSearch
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-900/80 shadow-sm'
-                : 'bg-black/5 text-zinc-600 border-black/5 hover:bg-black/10 hover:text-black dark:bg-white/5 dark:text-zinc-300 dark:border-white/5 dark:hover:bg-white/10 dark:hover:text-white'
-            }`}
-            title={t(wikiBtn.tooltipKey)}
-          >
-            <BookOpen className={`w-3.5 h-3.5 ${enableWikiSearch && !wikiBtn.disabled ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
-            <span className="hidden cq-md:inline">{t('offlineWiki')}</span>
-          </button>
+          {/* Offline Wiki Knowledge Toggle Button — 仅在知识库就绪（绿灯）时显示，无置灰态（大窗/小窗统一口径） */}
+          {wikiBtn.visible && (
+            <button
+              type="button"
+              onClick={() => setEnableWikiSearch?.(!enableWikiSearch)}
+              className={`flex items-center gap-1.5 px-2 cq-md:px-3 py-1.5 rounded-full text-xs font-medium transition-all active:scale-95 border flex-shrink-0 cursor-pointer ${
+                enableWikiSearch
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-900/80 shadow-sm'
+                  : 'bg-black/5 text-zinc-600 border-black/5 hover:bg-black/10 hover:text-black dark:bg-white/5 dark:text-zinc-300 dark:border-white/5 dark:hover:bg-white/10 dark:hover:text-white'
+              }`}
+              title={t(wikiBtn.tooltipKey)}
+            >
+              <BookOpen className={`w-3.5 h-3.5 ${enableWikiSearch ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
+              <span className="hidden cq-md:inline">{t('offlineWiki')}</span>
+            </button>
+          )}
         </div>
 
         {/* Right: Send Button + Context Ring on its RIGHT */}
@@ -216,7 +216,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           )}
 
           {/* Context Ring RIGHT NEXT TO (to the right of) Send Icon */}
-          <ContextRing usedTokens={usedTokens} maxContext={maxContext} showRemainingPercent={false} />
+          <ContextRing
+            usedTokens={usedTokens}
+            maxContext={maxContext}
+            maxTokens={maxTokens}
+            isGenerating={isGenerating}
+            showRemainingPercent={false}
+          />
         </div>
       </div>
 

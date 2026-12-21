@@ -25,8 +25,10 @@ import http from 'http';
 import { fileURLToPath } from 'url';
 import { startWatchdog } from './watchdog.js';
 import { SUBTITLE_MODELS_DIR, subtitleService } from './subtitle_service.js';
-import { Qwen3ModelDownloader, QWEN3_TOTAL_BYTES } from './asr_model_download.js';
+import { Qwen3ModelDownloader, QWEN3_TOTAL_BYTES, QWEN3_FILES } from './asr_model_download.js';
+import { removeModelEntries } from './download_store.js';
 import { formatBytes } from './format_bytes.js';
+import { IdleUnloadController } from './idle_lifecycle.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -225,14 +227,25 @@ class AsrService {
     this.child = null;
     this.logStream = null;
     this.childLogTail = [];
-    this.idleTimer = null;
-    this.lastUsedAt = 0;
     this.inFlight = 0;
     this.startingPromise = null;
+    this.idleController = new IdleUnloadController({
+      name: 'AsrService',
+      getTimeoutMin: () => Number(this.config.idleUnloadMin ?? 30),
+      isRunning: () => isPidAlive(readPid()),
+      getExternalInFlight: () => this.inFlight,
+      onIdle: () => this.stopService(),
+    });
     this.liveSessions = new Map();
     /** Qwen3-ASR 的模型下载器（目录随配置走，切换目录时重建） */
     this.qwen3Downloader = null;
     this.qwen3DownloaderDir = '';
+    // 当字幕服务卸载共享的 R2T2 模型时，若语音输入正在跑 r2t2 引擎则自动停止
+    subtitleService.registerModelDeleteHook('asr', async () => {
+      if (this.activeEngine() === ENGINE_R2T2) {
+        await this.stopService();
+      }
+    });
   }
 
   // ----------------------------- 引擎 -----------------------------
@@ -421,27 +434,7 @@ class AsrService {
 
   // 刷新闲置计时器，超时自动释放进程回到待命状态
   touch() {
-    this.lastUsedAt = Date.now();
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    const minutes = Number(this.config.idleUnloadMin ?? 30);
-    if (minutes <= 0) return;
-    this.idleTimer = setTimeout(() => {
-      this.idleTimer = null;
-      const pid = readPid();
-      if (!isPidAlive(pid)) return;
-      if (this.inFlight > 0) {
-        this.touch();
-        return;
-      }
-      const idleMs = Date.now() - (this.lastUsedAt || 0);
-      if (idleMs < minutes * 60_000) {
-        this.touch();
-        return;
-      }
-      console.log(`[AsrService] 语音输入服务闲置超过 ${minutes} 分钟，自动退出进程返回待命状态 (standby)`);
-      this.stopService();
-    }, minutes * 60_000);
-    this.idleTimer.unref?.();
+    this.idleController.touch();
   }
 
   // 统一的四态返回：模型就绪但进程未开启时返回 'standby'（待命）
@@ -774,10 +767,7 @@ class AsrService {
   async stopService() {
     this.pendingOp = 'stop';
     this.lastActionAt = Date.now();
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
-    }
+    this.idleController.cancel();
     for (const session of this.liveSessions.values()) {
       try { session.abort(); } catch {}
     }
@@ -848,7 +838,7 @@ class AsrService {
       await this.restartService();
       restarted = true;
     } else if (wasRunning) {
-      this.touch();
+      this.idleController.reschedule();
     }
     return { success: true, restarted, stopped, config: this.publicConfig() };
   }
@@ -870,7 +860,7 @@ class AsrService {
   }
 
   shutdownSync() {
-    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleController.cancel();
     const pid = readPid();
     if (isPidAlive(pid)) {
       try { process.kill(pid, 'SIGTERM'); } catch (e) { /* ignore */ }
@@ -878,7 +868,7 @@ class AsrService {
   }
 
   shutdownForce() {
-    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleController.cancel();
     const pid = readPid();
     if (isPidAlive(pid)) {
       try { process.kill(pid, 'SIGKILL'); } catch (e) { /* ignore */ }
@@ -1474,6 +1464,53 @@ class AsrService {
           return;
         }
         sendJson(200, { ok: true, downloadState: subtitleService.cancelDownload() });
+        return;
+      }
+
+      if (pathname === '/models/delete' && req.method === 'POST') {
+        const body = await readBody();
+        const target =
+          body?.engine === ENGINE_R2T2 || urlObj.searchParams.get('engine') === ENGINE_R2T2
+            ? ENGINE_R2T2
+            : body?.engine === ENGINE_QWEN3 || urlObj.searchParams.get('engine') === ENGINE_QWEN3
+            ? ENGINE_QWEN3
+            : this.activeEngine();
+        if (target === ENGINE_R2T2) {
+          if (this.activeEngine() === ENGINE_R2T2) await this.stopService();
+          const result = await subtitleService.deleteModel('asr');
+          sendJson(result.ok ? 200 : 409, result);
+          return;
+        }
+        const dl = this.qwen3Download();
+        if (dl.state.active) {
+          sendJson(409, { ok: false, error: 'DOWNLOAD_IN_PROGRESS' });
+          return;
+        }
+        if (this.activeEngine() === ENGINE_QWEN3) await this.stopService();
+        const { removed } = removeModelEntries(
+          dl.modelDir,
+          QWEN3_FILES.map((f) => f.path),
+          { stagingKeys: ['qwen3'], markKeys: ['qwen3'] }
+        );
+        try {
+          if (fs.existsSync(dl.modelDir) && fs.readdirSync(dl.modelDir).length === 0) {
+            fs.rmdirSync(dl.modelDir);
+          }
+        } catch {}
+        dl.state = {
+          ...dl.state,
+          active: false,
+          phase: 'idle',
+          currentFile: '',
+          downloadedBytes: 0,
+          progressPercent: 0,
+          speedBps: 0,
+          etaSeconds: null,
+          error: null,
+          errorCode: null,
+          updatedAt: Date.now(),
+        };
+        sendJson(200, { ok: true, engine: ENGINE_QWEN3, removed });
         return;
       }
 

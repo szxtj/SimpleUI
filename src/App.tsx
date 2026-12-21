@@ -5,7 +5,6 @@ import { UnifiedSettingsModal } from './components/settings/UnifiedSettingsModal
 import { SettingsTabId } from './components/settings/types';
 import {
   AppSettings,
-  ServerHealthInfo,
   WikiStatusInfo,
 } from './types/chat';
 import {
@@ -17,7 +16,8 @@ import {
   syncChannel,
   buildTranslatorGatewayPayload,
 } from './services/storage';
-import { TurboFieldfareAPI, WikiAPI } from './services/api';
+import { TurboFieldfareAPI, ModelServiceAPI, WikiAPI } from './services/api';
+import { deriveServiceState, type ServiceState } from './utils/serviceState';
 import { supportsVision } from './utils/providerCapabilities';
 import {
   buildSessionSettings,
@@ -273,21 +273,20 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     }
     return 'general';
   });
+  const [settingsTabNonce, setSettingsTabNonce] = useState(0);
   useEffect(() => {
     if (typeof document !== 'undefined' && window.location.search.includes('only=translate')) {
       document.body.classList.add('only-translate');
     }
   }, []);
-  const [healthInfo, setHealthInfo] = useState<ServerHealthInfo>({
-    status: 'connecting',
-    vision: 'missing',
-    online: false,
-  });
+  const [chatModelState, setChatModelState] = useState<ServiceState>('offline');
+  const [visionReady, setVisionReady] = useState(false);
+  const fetchedModelsKeyRef = useRef<string>('');
   const [availableModels, setAvailableModels] = useState<string[]>([settings.modelId]);
   const [wikiStatus, setWikiStatus] = useState<WikiStatusInfo>({
     enabled: true,
     connected: false,
-    status: 'stopped',
+    status: 'standby',
     port: 31236,
     zimPath: null,
     contentId: null,
@@ -422,7 +421,7 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
    * 知识库是否可用：服务总开关 && ZIM 就绪 && 非 DeepSeek。
    * 不可用时页面照常能打开，只是显示统一「未连接」提示且不发任何请求。
    */
-  const kbReady = wikiStatus.enabled && wikiStatus.connected;
+  const kbReady = wikiStatus.connected;
   /** 启动冷态遮罩展示状态（直到所需服务完全启动，再等半秒淡出） */
   const [showStartupOverlay, setShowStartupOverlay] = useState(true);
   const handleStartupFinished = useCallback(() => {
@@ -439,6 +438,13 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     window.reloadSessionsFromStorage = refreshState;
     // @ts-expect-error global hook
     window.__syncSessionStore = refreshState;
+    // @ts-expect-error global hook for macOS status bar menu deep-link
+    window.openSettingsTab = (tabId: SettingsTabId) => {
+      if (!tabId) return;
+      setSettingsTab(tabId);
+      setSettingsTabNonce((n) => n + 1);
+      setIsSettingsOpen(true);
+    };
     window.addEventListener('focus', handleFocus);
     return () => {
       window.removeEventListener('focus', handleFocus);
@@ -446,69 +452,71 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
       delete window.reloadSessionsFromStorage;
       // @ts-expect-error global hook
       delete window.__syncSessionStore;
+      // @ts-expect-error global hook
+      delete window.openSettingsTab;
     };
   }, [refreshState, setSettings]);
 
-          const isDeepSeek = settings.apiProvider === 'deepseek';
-  // Poll server health & fetch models (only trigger state updates when values actually change)
+  const isDeepSeek = settings.apiProvider === 'deepseek';
+  // 统一消费后端 /api/model/status（与设置侧栏、卡片、状态栏菜单 100% 同源、同三态，避免 DeepSeek 10s 直连外网）
   useEffect(() => {
+    let cancelled = false;
     const checkServer = async () => {
-      const info = await TurboFieldfareAPI.checkHealth(settings);
-      setHealthInfo((prev) =>
-        prev.status === info.status &&
-        prev.vision === info.vision &&
-        prev.online === info.online &&
-        prev.modelId === info.modelId
-          ? prev
-          : info
-      );
-      if (info.online) {
-        // Maple 的 /v1/models 返回权重目录路径，不能进模型列表 → 对账跳过。
-        // 但列表要**重置**成它唯一的模型名，否则会残留上一个 provider 的模型
-        // （实测：切到 Maple 后下拉里还挂着 gemma-4-26b-a4b-it）。
-        // Maple / Qwen 3.5 9B 都是 mlx_lm.server：/v1/models 只回**权重目录路径**，
-        // 直接进下拉会变成一长串绝对路径。列表钉成唯一一条，名字取配置里的 modelId。
+      const status = await ModelServiceAPI.getStatus();
+      if (cancelled) return;
+      const nextState: ServiceState = status ? deriveServiceState({ status: status.status }) : 'offline';
+      setChatModelState(nextState);
+
+      const visionCapable = supportsVision(settings.apiProvider);
+      const ttfVision = settings.apiProvider === 'ttf' || settings.apiProvider === 'local'
+        ? Boolean(status?.ttf?.checks?.vision)
+        : true;
+      setVisionReady(visionCapable && ttfVision);
+
+      if (nextState === 'online') {
         if (settings.apiProvider === 'maple' || settings.apiProvider === 'qwen-qa') {
           const only =
             (settings.apiProvider === 'qwen-qa' ? settings.modelId : '') || 'default_model';
           setAvailableModels((prev) =>
             prev.length === 1 && prev[0] === only ? prev : [only]
           );
+          fetchedModelsKeyRef.current = `${settings.apiProvider}|${only}`;
           return;
         }
-        const models = await TurboFieldfareAPI.fetchModels(settings);
-        if (models.length > 0) {
-          setAvailableModels((prev) =>
-            prev.length === models.length && prev.every((m, i) => m === models[i]) ? prev : models
-          );
-          if (isDeepSeek) {
-            const currentModel = settings.deepseekModelId || 'deepseek-flash';
-            if (!models.includes(currentModel)) {
-              const activeModel = models[0];
-              setSettings((prev) => {
-                const nextDs = { ...(prev.deepseekConfig || DEFAULT_DEEPSEEK_CONFIG), modelId: activeModel };
-                const updated = { ...prev, deepseekModelId: activeModel, deepseekConfig: nextDs };
-                saveSettings(updated);
-                return updated;
-              });
-            }
-          } else {
-            const activeModel = info.modelId || (models.includes(settings.modelId) ? settings.modelId : models[0]);
-            // 兜底：以绝对路径形式出现的「model id」其实是权重目录（mlx_lm / 某些服务会这么返回），
-            // 绝不能写回 Chat Model 设置（历史事故：TTF 的 modelId 被写成 Maple 权重目录）。
-            const looksLikePath = typeof activeModel === 'string' && activeModel.startsWith('/');
-            if (!looksLikePath && activeModel && activeModel !== settings.modelId && !models.includes(settings.modelId)) {
-              setSettings((prev) => {
-                const p = prev.apiProvider;
-                const updated: AppSettings = { ...prev, modelId: activeModel };
-                if (p === 'mference' && prev.mferenceConfig) updated.mferenceConfig = { ...prev.mferenceConfig, modelId: activeModel };
-                else if (p === 'maple' && prev.mapleConfig) updated.mapleConfig = { ...prev.mapleConfig, modelId: activeModel };
-                else if (p === 'qwen-qa' && prev.qwenQaConfig) updated.qwenQaConfig = { ...prev.qwenQaConfig, modelId: activeModel };
-                else if (p === 'custom' && prev.customConfig) updated.customConfig = { ...prev.customConfig, modelId: activeModel };
-                else updated.ttfConfig = { ...(prev.ttfConfig || prev.localConfig || DEFAULT_LOCAL_CONFIG), modelId: activeModel };
-                saveSettings(updated);
-                return updated;
-              });
+        const fetchKey = `${settings.apiProvider}|${settings.apiPort}|${settings.deepseekModelId || ''}|${settings.deepseekBaseUrl || ''}`;
+        if (fetchedModelsKeyRef.current !== fetchKey) {
+          fetchedModelsKeyRef.current = fetchKey;
+          const models = await TurboFieldfareAPI.fetchModels(settings);
+          if (!cancelled && models.length > 0) {
+            setAvailableModels((prev) =>
+              prev.length === models.length && prev.every((m, i) => m === models[i]) ? prev : models
+            );
+            if (isDeepSeek) {
+              const currentModel = settings.deepseekModelId || 'deepseek-flash';
+              if (!models.includes(currentModel)) {
+                const activeModel = models[0];
+                setSettings((prev) => {
+                  const nextDs = { ...(prev.deepseekConfig || DEFAULT_DEEPSEEK_CONFIG), modelId: activeModel };
+                  const updated = { ...prev, deepseekModelId: activeModel, deepseekConfig: nextDs };
+                  saveSettings(updated);
+                  return updated;
+                });
+              }
+            } else {
+              const activeModel = models.includes(settings.modelId) ? settings.modelId : models[0];
+              const looksLikePath = typeof activeModel === 'string' && activeModel.startsWith('/');
+              if (!looksLikePath && activeModel && activeModel !== settings.modelId && !models.includes(settings.modelId)) {
+                setSettings((prev) => {
+                  const p = prev.apiProvider;
+                  const updated: AppSettings = { ...prev, modelId: activeModel };
+                  if (p === 'mference' && prev.mferenceConfig) updated.mferenceConfig = { ...prev.mferenceConfig, modelId: activeModel };
+                  else if (p === 'maple' && prev.mapleConfig) updated.mapleConfig = { ...prev.mapleConfig, modelId: activeModel };
+                  else if (p === 'qwen-qa' && prev.qwenQaConfig) updated.qwenQaConfig = { ...prev.qwenQaConfig, modelId: activeModel };
+                  else updated.ttfConfig = { ...(prev.ttfConfig || prev.localConfig || DEFAULT_LOCAL_CONFIG), modelId: activeModel };
+                  saveSettings(updated);
+                  return updated;
+                });
+              }
             }
           }
         }
@@ -521,9 +529,12 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     };
 
     checkServer();
-    const interval = showStartupOverlay ? 500 : 10000;
+    const interval = showStartupOverlay ? 500 : chatModelState === 'starting' ? 2000 : 5000;
     const timer = setInterval(checkServer, interval);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [
     settings.apiProvider,
     settings.apiPort,
@@ -532,6 +543,8 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     settings.deepseekModelId,
     settings.deepseekBaseUrl,
     showStartupOverlay,
+    chatModelState,
+    isDeepSeek,
     setSettings,
   ]);
 
@@ -758,6 +771,7 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
           onStop={handleStop}
           usedTokens={usedTokens}
           maxContext={settings.maxContext}
+          maxTokens={settings.maxTokens}
           enableThinking={
             settings.apiProvider === 'maple' ? true : (currentSession?.enableThinking ?? false)
           }
@@ -787,14 +801,18 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
               if (p === 'mference' && settings.mferenceConfig) updated.mferenceConfig = { ...settings.mferenceConfig, modelId: m };
               else if (p === 'maple' && settings.mapleConfig) updated.mapleConfig = { ...settings.mapleConfig, modelId: m };
               else if (p === 'qwen-qa' && settings.qwenQaConfig) updated.qwenQaConfig = { ...settings.qwenQaConfig, modelId: m };
-              else if (p === 'custom' && settings.customConfig) updated.customConfig = { ...settings.customConfig, modelId: m };
               else updated.ttfConfig = { ...(settings.ttfConfig || settings.localConfig || DEFAULT_LOCAL_CONFIG), modelId: m };
               setSettings(updated);
               saveSettings(updated);
             }
           }}
-          visionReady={healthInfo.vision === 'ready'}
-          serviceOnline={healthInfo.online}
+          visionReady={visionReady}
+          modelServiceState={chatModelState}
+          onOpenModelSettings={() => {
+            setSettingsTab('svc-model');
+            setSettingsTabNonce((n) => n + 1);
+            setIsSettingsOpen(true);
+          }}
           isSidebarOpen={isSidebarOpen}
           onToggleSidebar={toggleLeftSidebar}
           resizing={panelResizing}
@@ -843,6 +861,7 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
           settings={settings}
           onSave={handleSaveSettings}
           initialTab={settingsTab}
+          tabNonce={settingsTabNonce}
         />
 
         {/* 应用启动遮罩（主界面进程端口初始化完成后，多等 0.5s 平滑淡出） */}

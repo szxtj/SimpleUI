@@ -3,7 +3,6 @@ import { TranslationKeys } from '../../i18n';
 export type SettingsTabId =
   // App settings
   | 'general'
-  | 'chat-models'
   | 'storage'
   // Service settings (8 items in exact order)
   | 'svc-model'

@@ -32,6 +32,8 @@ import { startWatchdog } from './watchdog.js';
 import { subtitleService, SUBTITLE_MODELS_DIR, resolveLlamaRuntime } from './subtitle_service.js';
 import { TranslationEngine } from './subtitles/translation.js';
 import { ttfService } from './ttf_service.js';
+import { resolveWireModel, applyThinkingProtocol, stripThinkTags } from './model_protocol.js';
+import { IdleUnloadController } from './idle_lifecycle.js';
 
 const HOME = os.homedir();
 const userConfigDir = path.join(HOME, 'Library', 'Application Support', 'SimpleUI');
@@ -101,14 +103,20 @@ const DETAIL_BASE_PARAMS = {
     max_tokens: 8192,
   },
   'maple-mlx': {
-    temperature: 0.7,
-    top_p: 0.9,
-    max_tokens: 4096,
+    temperature: 1.0,
+    top_p: 0.95,
+    top_k: 40,
+    min_p: 0.05,
+    repetition_penalty: 1.15,
+    max_tokens: 8192,
   },
   'qwen-qa': {
     temperature: 0.7,
     top_p: 0.8,
     top_k: 20,
+    min_p: 0.0,
+    presence_penalty: 1.5,
+    repetition_penalty: 1.0,
     max_tokens: 4096,
   },
 };
@@ -124,14 +132,6 @@ const BASE_MODEL_IDS = {
 export const DEFAULT_TRANSLATE_CONFIG = {
   // 基准语言视角：决定「中译英」还是「英译中」的目标语言
   baseLang: 'zh',
-  // 详解模式后端：deepseek（官方 API） | base（基础模型服务）
-  detailProvider: 'deepseek',
-  // 唯一一份 DeepSeek 配置，与模型设置里的 DeepSeek 完全独立
-  deepseek: {
-    apiKey: '',
-    baseUrl: 'https://api.deepseek.com',
-    modelId: 'deepseek-flash',
-  },
   // 快速模式空闲多久卸载自己的 1248 进程（分钟，0 = 不自动卸载）
   quickIdleUnloadMin: 30,
 };
@@ -152,19 +152,18 @@ function loadStoredConfig() {
       const data = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf-8'));
       if (data && typeof data === 'object') {
         return {
-          ...DEFAULT_TRANSLATE_CONFIG,
-          ...data,
-          deepseek: { ...DEFAULT_TRANSLATE_CONFIG.deepseek, ...(data.deepseek || {}) },
+          baseLang: data.baseLang === 'en' ? 'en' : 'zh',
+          quickIdleUnloadMin:
+            Number.isFinite(Number(data.quickIdleUnloadMin)) && Number(data.quickIdleUnloadMin) >= 0
+              ? Number(data.quickIdleUnloadMin)
+              : DEFAULT_TRANSLATE_CONFIG.quickIdleUnloadMin,
         };
       }
     }
   } catch {
     // ignore
   }
-  return {
-    ...DEFAULT_TRANSLATE_CONFIG,
-    deepseek: { ...DEFAULT_TRANSLATE_CONFIG.deepseek },
-  };
+  return { ...DEFAULT_TRANSLATE_CONFIG };
 }
 
 function persistConfig(config) {
@@ -176,11 +175,26 @@ function persistConfig(config) {
   }
 }
 
-function maskApiKey(key) {
-  const raw = String(key || '');
-  if (!raw) return '';
-  if (raw.length <= 8) return '••••';
-  return `${raw.slice(0, 4)}••••${raw.slice(-4)}`;
+const SETTINGS_FILE = path.join(userConfigDir, 'settings.json');
+const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+const DEFAULT_DEEPSEEK_MODEL_ID = 'deepseek-flash';
+
+function readSharedDeepSeek() {
+  try {
+    if (!fs.existsSync(SETTINGS_FILE)) return { apiKey: '', baseUrl: DEFAULT_DEEPSEEK_BASE_URL, modelId: DEFAULT_DEEPSEEK_MODEL_ID };
+    const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'));
+    if (!parsed || typeof parsed !== 'object') {
+      return { apiKey: '', baseUrl: DEFAULT_DEEPSEEK_BASE_URL, modelId: DEFAULT_DEEPSEEK_MODEL_ID };
+    }
+    const dc = parsed.deepseekConfig && typeof parsed.deepseekConfig === 'object' ? parsed.deepseekConfig : {};
+    return {
+      apiKey: String(dc.apiKey || parsed.deepseekApiKey || '').trim(),
+      baseUrl: String(dc.baseUrl || parsed.deepseekBaseUrl || DEFAULT_DEEPSEEK_BASE_URL).trim() || DEFAULT_DEEPSEEK_BASE_URL,
+      modelId: String(dc.modelId || parsed.deepseekModelId || DEFAULT_DEEPSEEK_MODEL_ID).trim() || DEFAULT_DEEPSEEK_MODEL_ID,
+    };
+  } catch {
+    return { apiKey: '', baseUrl: DEFAULT_DEEPSEEK_BASE_URL, modelId: DEFAULT_DEEPSEEK_MODEL_ID };
+  }
 }
 
 // ----------------------------- 语言判定与切块 -----------------------------
@@ -347,10 +361,15 @@ function extractChatContent(raw) {
 }
 
 function cleanOutput(text) {
-  let out = String(text || '');
-  out = out.replace(/<think>[\s\S]*?<\/think>/gi, '');
-  if (out.includes('</think>')) out = out.split('</think>').pop();
-  return out.replace(/^<think>/i, '').trim();
+  return stripThinkTags(text);
+}
+
+function formatUpstreamError(statusCode, rawBody) {
+  const s = String(rawBody || '');
+  if (/Failed to load model/i.test(s)) {
+    return `聊天模型加载失败（HTTP ${statusCode}），请确认模型权重已就绪并重试。`;
+  }
+  return `聊天模型服务返回 HTTP ${statusCode}: ${s.slice(0, 160)}`;
 }
 
 // ----------------------------- 服务主体 -----------------------------
@@ -361,20 +380,25 @@ class TranslateService {
     this.proc = null;
     this.startingPromise = null;
     this.watchdog = null;
-    this.lastUsedAt = 0;
     this.inFlight = 0;
-    this.idleTimer = null;
+    this.idleController = new IdleUnloadController({
+      name: 'Translate',
+      getTimeoutMin: () => Number(this.config.quickIdleUnloadMin ?? 30),
+      isRunning: () => isPidAlive(this.proc?.pid || readQuickPid()),
+      getExternalInFlight: () => this.inFlight,
+      onIdle: () => this.stopQuickServer(),
+    });
     // 与字幕服务同一个引擎实现（官方基准提示词 / temperature 0 / 关闭思考），
     // 只是指向自己的 1248 端口。
     this.engine = new TranslationEngine({ port: QUICK_PORT, timeoutMs: 60000, maxTokens: 128 });
+    // 当字幕服务卸载共享的 Index-Translate-2B 模型时，自动停止本服务 1248 进程
+    subtitleService.registerModelDeleteHook('translate', () => {
+      this.stopQuickServer();
+    });
   }
 
   init() {
     this.ensureWatchdog();
-    if (!this.idleTimer) {
-      this.idleTimer = setInterval(() => this.reapIdle(), 60 * 1000);
-      if (this.idleTimer.unref) this.idleTimer.unref();
-    }
   }
 
   ensureWatchdog() {
@@ -525,6 +549,7 @@ class TranslateService {
   }
 
   stopQuickServer() {
+    this.idleController.cancel();
     if (this.proc) {
       try {
         this.proc.kill('SIGKILL');
@@ -539,43 +564,65 @@ class TranslateService {
 
   // ---- 状态 ----
 
+  async resolveDetailTarget() {
+    let st = null;
+    try {
+      st = await ttfService.getStatus();
+    } catch {
+      st = null;
+    }
+    const provider = st?.activeProvider || 'ttf';
+    if (provider === 'deepseek') {
+      const ds = readSharedDeepSeek();
+      return {
+        provider: 'deepseek',
+        engine: 'deepseek',
+        modelId: ds.modelId,
+        port: null,
+        status: st?.deepseek?.status || (ds.apiKey ? 'running' : 'stopped'),
+        running: st?.deepseek?.status === 'running' || Boolean(ds.apiKey),
+        apiKey: ds.apiKey,
+        baseUrl: ds.baseUrl,
+      };
+    }
+    const engine = st?.activeEngine || ttfService.getActiveEngine();
+    const port = st?.port ?? ttfService.getActivePort();
+    return {
+      provider,
+      engine,
+      modelId: BASE_MODEL_IDS[engine] || '',
+      port,
+      status: st?.status || 'stopped',
+      running: st?.status === 'running',
+    };
+  }
+
   async getStatus() {
     const quick = this.checkQuickReadiness();
     const quickServerUp = quick.modelReady && (await this.checkHealth());
-    let base = null;
-    try {
-      const st = await ttfService.getStatus();
-      base = {
-        engine: st.activeEngine,
-        status: st.status,
-        port: st.port,
-        running: st.status === 'running',
-        modelId: BASE_MODEL_IDS[st.activeEngine] || '',
-      };
-    } catch {
-      base = null;
-    }
-    const ds = this.config.deepseek || {};
+    const target = await this.resolveDetailTarget();
+    const detail = {
+      provider: target.provider,
+      engine: target.engine,
+      status: target.status,
+      port: target.port,
+      running: target.running,
+      modelId: target.modelId,
+    };
     return {
       baseLang: this.config.baseLang === 'en' ? 'en' : 'zh',
-      detailProvider: this.config.detailProvider === 'base' ? 'base' : 'deepseek',
-      deepseek: {
-        configured: Boolean(String(ds.apiKey || '').trim()),
-        apiKeyMasked: maskApiKey(ds.apiKey),
-        baseUrl: ds.baseUrl || DEFAULT_TRANSLATE_CONFIG.deepseek.baseUrl,
-        modelId: ds.modelId || DEFAULT_TRANSLATE_CONFIG.deepseek.modelId,
-      },
+      detail,
       quick: {
         ...quick,
         serverReady: quickServerUp,
-        // 冷启动（拉起 llama-server 并等健康检查）期间给面板/菜单一个「启动中」
         starting: Boolean(this.startingPromise),
         port: QUICK_PORT,
         // 直接引用字幕服务的下载进度对象：同一个下载器、同一份进度，天然同步
         downloadState: subtitleService.downloadState,
       },
-      base,
-      baseService: base,
+      // 保留 base / baseService 供旧调用方兼容读取
+      base: detail,
+      baseService: detail,
       storageDir: SUBTITLE_MODELS_DIR,
       idleUnloadMin: this.config.quickIdleUnloadMin,
     };
@@ -588,45 +635,19 @@ class TranslateService {
     if (partial.baseLang !== undefined) {
       next.baseLang = partial.baseLang === 'en' ? 'en' : 'zh';
     }
-    if (partial.detailProvider !== undefined) {
-      next.detailProvider = partial.detailProvider === 'base' ? 'base' : 'deepseek';
-    }
     if (partial.quickIdleUnloadMin !== undefined) {
       const m = Number(partial.quickIdleUnloadMin);
       if (Number.isFinite(m) && m >= 0) next.quickIdleUnloadMin = m;
     }
-    if (partial.deepseek && typeof partial.deepseek === 'object') {
-      const ds = { ...next.deepseek };
-      if (partial.deepseek.apiKey !== undefined) ds.apiKey = String(partial.deepseek.apiKey || '').trim();
-      if (partial.deepseek.baseUrl !== undefined) {
-        const url = String(partial.deepseek.baseUrl || '').trim();
-        ds.baseUrl = url || DEFAULT_TRANSLATE_CONFIG.deepseek.baseUrl;
-      }
-      if (partial.deepseek.modelId !== undefined) {
-        const id = String(partial.deepseek.modelId || '').trim();
-        ds.modelId = id || DEFAULT_TRANSLATE_CONFIG.deepseek.modelId;
-      }
-      next.deepseek = ds;
-    }
     this.config = next;
     persistConfig(this.config);
-    if (this.proc || isPidAlive(readQuickPid())) {
-      this.touch();
-    }
+    this.idleController.reschedule();
     return this.publicConfig();
   }
 
   publicConfig() {
-    const ds = this.config.deepseek || {};
     return {
       baseLang: this.config.baseLang,
-      detailProvider: this.config.detailProvider,
-      deepseek: {
-        configured: Boolean(String(ds.apiKey || '').trim()),
-        apiKeyMasked: maskApiKey(ds.apiKey),
-        baseUrl: ds.baseUrl,
-        modelId: ds.modelId,
-      },
       quickIdleUnloadMin: this.config.quickIdleUnloadMin,
     };
   }
@@ -656,69 +677,80 @@ class TranslateService {
     return { text: parts.join('\n\n'), provider: 'quick', chunks: chunks.length };
   }
 
-  // ---- 详解模式：DeepSeek 官方 API 或基础模型服务 ----
+  // ---- 详解模式：自动跟随当前 Chat Model（使用翻译专属提示词与采样参数） ----
 
   async translateDetail(text) {
     const baseLang = this.config.baseLang === 'en' ? 'en' : 'zh';
     const instruction = buildDetailInstruction(text, baseLang);
-    const provider = this.config.detailProvider === 'base' ? 'base' : 'deepseek';
+    const target = await this.resolveDetailTarget();
     const messages = [
       { role: 'system', content: instruction },
       { role: 'user', content: text },
     ];
 
-    if (provider === 'base') {
-      const engine = ttfService.getActiveEngine();
-      const port = ttfService.getActivePort();
+    if (target.provider !== 'deepseek') {
+      const { engine, port, status } = target;
+      if (status === 'starting' || status === 'loading') {
+        throw new TranslateError('BASE_STARTING', '当前聊天模型正在启动中，请稍候再试。');
+      }
+      const ensureRes = await ttfService.ensureRunning(engine);
+      if (!ensureRes.ok) {
+        throw new TranslateError(
+          'BASE_UNREACHABLE',
+          `无法启动当前聊天模型服务（${engine}），请先在「设置 → 聊天模型」中确认资源已就绪。`
+        );
+      }
+      const effectivePort = ensureRes.port || port;
       const params = DETAIL_BASE_PARAMS[engine] || DETAIL_BASE_PARAMS['turbo-fieldfare'];
       const payload = {
-        model: BASE_MODEL_IDS[engine] || 'local-model',
+        model: resolveWireModel(engine, BASE_MODEL_IDS[engine] || '', ttfService),
         messages,
         stream: false,
         ...params,
-        // 翻译不需要思考链，与「模型设置」关闭思考时发送的协议字段一致
-        reasoning_effort: 'none',
-        chat_template_kwargs: { enable_thinking: false },
-        thinking: { type: 'disabled' },
       };
+      // 使用共享协议层下发各引擎正确的关闭思考字段（qwen-qa 顶层 enable_thinking，maple 不发，ttf/mference 发 chat_template_kwargs + reasoning_effort）
+      applyThinkingProtocol(payload, engine, { enabled: false });
       let res;
+      ttfService.beginRequest(engine);
       try {
-        res = await postJson(`http://127.0.0.1:${port}/v1/chat/completions`, payload, {
+        res = await postJson(`http://127.0.0.1:${effectivePort}/v1/chat/completions`, payload, {
           timeoutMs: 120000,
         });
       } catch {
         throw new TranslateError(
           'BASE_UNREACHABLE',
-          `无法连接基础模型服务（端口 ${port}），请先在服务控制面板启动它。`
+          `无法连接当前聊天模型服务（端口 ${effectivePort}），请先在「设置 → 聊天模型」中确认已启动。`
         );
+      } finally {
+        ttfService.endRequest(engine);
       }
       if (res.statusCode !== 200) {
         throw new TranslateError(
           'BASE_HTTP_ERROR',
-          `基础模型服务返回 HTTP ${res.statusCode}: ${String(res.body).slice(0, 200)}`
+          formatUpstreamError(res.statusCode, res.body)
         );
       }
       const out = cleanOutput(extractChatContent(res.body));
-      if (!out) throw new TranslateError('BASE_EMPTY', '基础模型服务返回了空结果。');
-      return { text: out, provider: 'base', engine, port };
+      if (!out) throw new TranslateError('BASE_EMPTY', '聊天模型服务返回了空结果（请重试或切换 Quick 模式）。');
+      return { text: out, provider: 'base', engine, port: effectivePort };
     }
 
-    const ds = this.config.deepseek || {};
-    const apiKey = String(ds.apiKey || '').trim();
+    const apiKey = String(target.apiKey || '').trim();
     if (!apiKey) {
       throw new TranslateError(
         'DEEPSEEK_KEY_MISSING',
-        '尚未配置 DeepSeek API Key，请在「服务控制面板 → 快速翻译服务」中填写。'
+        '尚未配置 DeepSeek API Key，请在「设置 → 聊天模型 → DeepSeek」中填写。'
       );
     }
-    const baseUrl = String(ds.baseUrl || DEFAULT_TRANSLATE_CONFIG.deepseek.baseUrl).replace(/\/+$/, '');
+    const baseUrl = String(target.baseUrl || DEFAULT_DEEPSEEK_BASE_URL).replace(/\/+$/, '');
     const endpoint = baseUrl.endsWith('/v1') ? `${baseUrl}/chat/completions` : `${baseUrl}/v1/chat/completions`;
     const payload = {
-      model: ds.modelId || DEFAULT_TRANSLATE_CONFIG.deepseek.modelId,
+      model: resolveWireModel('deepseek', target.modelId || DEFAULT_DEEPSEEK_MODEL_ID, ttfService),
       messages,
       stream: false,
       ...DETAIL_DEEPSEEK_PARAMS,
     };
+    applyThinkingProtocol(payload, 'deepseek', { enabled: false });
     let res;
     try {
       res = await postJson(endpoint, payload, {
@@ -759,29 +791,11 @@ class TranslateService {
   // ---- 生命周期 ----
 
   touch() {
-    this.lastUsedAt = Date.now();
-  }
-
-  /** 空闲回收：只回收自己拉起的 1248，不碰字幕服务的 1249 */
-  reapIdle() {
-    const idleMin = Number(this.config.quickIdleUnloadMin ?? 30);
-    if (!idleMin || idleMin <= 0) return;
-    if (this.inFlight > 0) return;
-    const pid = this.proc?.pid || readQuickPid();
-    if (!isPidAlive(pid)) return;
-    if (!this.lastUsedAt) {
-      this.touch();
-      return;
-    }
-    if (Date.now() - this.lastUsedAt < idleMin * 60 * 1000) return;
-    this.stopQuickServer();
+    this.idleController.touch();
   }
 
   shutdownSync() {
-    if (this.idleTimer) {
-      clearInterval(this.idleTimer);
-      this.idleTimer = null;
-    }
+    this.idleController.cancel();
     this.stopQuickServer();
   }
 
@@ -844,6 +858,13 @@ class TranslateService {
       if (pathname === '/api/translate/download/cancel' && req.method === 'POST') {
         const state = subtitleService.cancelDownload();
         sendJson(200, { ok: true, downloadState: state });
+        return;
+      }
+
+      if (pathname === '/api/translate/delete' && req.method === 'POST') {
+        this.stopQuickServer();
+        const result = await subtitleService.deleteModel('translate');
+        sendJson(result.ok ? 200 : 409, result);
         return;
       }
 

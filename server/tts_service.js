@@ -41,7 +41,7 @@ import { fileURLToPath } from 'url';
 import { startWatchdog } from './watchdog.js';
 import { formatBytes } from './format_bytes.js';
 import { DOWNLOAD_ERROR, downloadError, classifyDownloadError } from './download_errors.js';
-import { ModelStaging, sweepStaleStaging } from './download_store.js';
+import { ModelStaging, sweepStaleStaging, removeModelEntries } from './download_store.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -335,6 +335,7 @@ function deleteAudio(messageId) {
 
 class TtsService {
   constructor() {
+    this.messageIdProvider = null;
     this.proc = null;
     this.starting = null;
     this.config = { ...DEFAULT_CONFIG };
@@ -409,6 +410,106 @@ class TtsService {
   }
 
   // ----------------------------- 模型下载 -----------------------------
+
+  setMessageIdProvider(fn) {
+    this.messageIdProvider = typeof fn === 'function' ? fn : null;
+  }
+
+  getAudioStorageStats() {
+    const validIds = this.messageIdProvider ? new Set(this.messageIdProvider()) : null;
+    const index = readAudioIndex();
+    const indexedFiles = new Set();
+    const orphanFiles = new Set();
+    let totalBytes = 0;
+    let fileCount = 0;
+    let orphanBytes = 0;
+    let orphanCount = 0;
+
+    for (const [id, entry] of Object.entries(index)) {
+      if (entry?.file) {
+        indexedFiles.add(entry.file);
+        if (validIds && !validIds.has(id)) orphanFiles.add(entry.file);
+      }
+    }
+
+    if (fs.existsSync(OUTPUT_DIR)) {
+      try {
+        for (const name of fs.readdirSync(OUTPUT_DIR)) {
+          if (name.startsWith('.') || name === 'index.json') continue;
+          const full = path.join(OUTPUT_DIR, name);
+          let st;
+          try { st = fs.statSync(full); } catch { continue; }
+          if (!st.isFile()) continue;
+          fileCount += 1;
+          totalBytes += st.size;
+          const isOrphan = validIds ? (orphanFiles.has(name) || !indexedFiles.has(name)) : false;
+          if (isOrphan && name.endsWith('.wav')) {
+            orphanCount += 1;
+            orphanBytes += st.size;
+          }
+        }
+      } catch {}
+    }
+
+    return {
+      dir: OUTPUT_DIR,
+      fileCount,
+      totalBytes,
+      totalMB: (totalBytes / (1024 * 1024)).toFixed(2),
+      orphanCount,
+      orphanBytes,
+      orphanMB: (orphanBytes / (1024 * 1024)).toFixed(2),
+    };
+  }
+
+  cleanupOrphanAudio(gracePeriodSeconds = 300) {
+    if (!this.messageIdProvider) return { ok: true, deletedCount: 0, freedBytes: 0, freedMB: '0.00' };
+    const validIds = new Set(this.messageIdProvider());
+    const index = readAudioIndex();
+    const indexedValidFiles = new Set();
+    let indexDirty = false;
+
+    for (const [id, entry] of Object.entries(index)) {
+      if (!entry?.file || !validIds.has(id)) {
+        delete index[id];
+        indexDirty = true;
+      } else {
+        indexedValidFiles.add(entry.file);
+      }
+    }
+
+    const graceMs = Math.max(0, Number(gracePeriodSeconds) || 0) * 1000;
+    const now = Date.now();
+    let deletedCount = 0;
+    let freedBytes = 0;
+
+    if (fs.existsSync(OUTPUT_DIR)) {
+      try {
+        for (const name of fs.readdirSync(OUTPUT_DIR)) {
+          if (name.startsWith('.') || name === 'index.json' || !name.endsWith('.wav')) continue;
+          if (indexedValidFiles.has(name)) continue;
+          const full = path.join(OUTPUT_DIR, name);
+          let st;
+          try { st = fs.statSync(full); } catch { continue; }
+          if (!st.isFile()) continue;
+          if (graceMs > 0 && now - st.mtimeMs < graceMs) continue;
+          try {
+            fs.rmSync(full, { force: true });
+            deletedCount += 1;
+            freedBytes += st.size;
+          } catch {}
+        }
+      } catch {}
+    }
+
+    if (indexDirty) writeAudioIndex(index);
+    return {
+      ok: true,
+      deletedCount,
+      freedBytes,
+      freedMB: (freedBytes / (1024 * 1024)).toFixed(2),
+    };
+  }
 
   downloadStatus() {
     return { ...this.download };
@@ -1323,6 +1424,12 @@ class TtsService {
         sendJson(200, deleteAudio(String(body.messageId || '')));
         return;
       }
+      if (pathname === '/audio/gc' && req.method === 'POST') {
+        const body = await readJson();
+        const grace = typeof body?.gracePeriodSeconds === 'number' ? body.gracePeriodSeconds : 300;
+        sendJson(200, this.cleanupOrphanAudio(grace));
+        return;
+      }
       // 音频文件：支持 Range，<audio> 拖动进度条才不会退回从头加载。
       if (pathname.startsWith('/audio/file/') && req.method === 'GET') {
         const name = decodeURIComponent(pathname.slice('/audio/file/'.length));
@@ -1457,6 +1564,37 @@ class TtsService {
       if (pathname === '/download/cancel' && req.method === 'POST') {
         const state = this.cancelDownload();
         sendJson(200, { ok: true, downloadState: state });
+        return;
+      }
+      if (pathname === '/delete' && req.method === 'POST') {
+        if (this.download.active) {
+          sendJson(409, { ok: false, error: 'DOWNLOAD_IN_PROGRESS' });
+          return;
+        }
+        this.stop();
+        const { removed } = removeModelEntries(
+          MODEL_DIR,
+          MODEL_FILES.map((f) => f.path),
+          { stagingKeys: [MODEL_KEY], markKeys: [MODEL_KEY] }
+        );
+        try {
+          const tokDir = path.join(MODEL_DIR, 'speech_tokenizer');
+          if (fs.existsSync(tokDir) && fs.readdirSync(tokDir).length === 0) fs.rmdirSync(tokDir);
+          if (fs.existsSync(MODEL_DIR) && fs.readdirSync(MODEL_DIR).length === 0) fs.rmdirSync(MODEL_DIR);
+        } catch {}
+        this.download = {
+          ...this.download,
+          active: false,
+          phase: 'idle',
+          currentFile: '',
+          downloadedBytes: 0,
+          progressPercent: 0,
+          speedBps: 0,
+          etaSeconds: null,
+          error: null,
+          updatedAt: Date.now(),
+        };
+        sendJson(200, { ok: true, removed, model: this.modelStatus() });
         return;
       }
       if (pathname === '/open-output-dir' && req.method === 'POST') {

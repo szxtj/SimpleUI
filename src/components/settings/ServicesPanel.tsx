@@ -210,6 +210,7 @@ export const ServicesPanel: React.FC<ServicesPanelProps> = ({
       } catch {}
 
       pollTimerRef.current = setInterval(() => {
+        WikiAPI.getStatus().then((status) => setWikiStatus(status));
         refreshSvcStatus();
         refreshAsrStatus();
         if (!subtitleEs || subtitleEs.readyState === EventSource.CLOSED) {
@@ -270,7 +271,7 @@ export const ServicesPanel: React.FC<ServicesPanelProps> = ({
       subtitles: subtitleStatus
         ? deriveServiceState({
             running: subtitleStatus.running,
-            loading: Boolean(subtitleStatus.downloadState?.active || subtitleStatus.loading),
+            loading: Boolean(subtitleStatus.loading),
             loaded: Boolean(
               subtitleStatus.allReady ??
                 (subtitleStatus.modelsStatus?.asr?.ready &&
@@ -294,14 +295,14 @@ export const ServicesPanel: React.FC<ServicesPanelProps> = ({
             loaded: Boolean(ocrStatus.model?.ready),
           })
         : 'offline',
-      // 文件夹检索：由窗口驱动（开窗加载 / 关窗卸载），未加载 = standby
+      // 文件夹检索：未拿到状态或模型未完整下载时统一为 offline
       folderSearch: folderSearchStatus
         ? deriveServiceState({
             status: folderSearchStatus.status,
             running: folderSearchStatus.running,
             loaded: Boolean(folderSearchStatus.model?.ready),
           })
-        : 'standby',
+        : 'offline',
     });
   }, [
     svcStatus,
@@ -321,6 +322,8 @@ export const ServicesPanel: React.FC<ServicesPanelProps> = ({
         <ModelServiceCard
           status={svcStatus}
           isOpen={isOpen}
+          settings={settings}
+          onSave={onSave}
           pickedDir={pickedDir}
           onRefresh={refreshSvcStatus}
           t={t}

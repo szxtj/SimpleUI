@@ -27,7 +27,7 @@ import { fileURLToPath } from 'url';
 import { startWatchdog } from './watchdog.js';
 import { formatBytes } from './format_bytes.js';
 import { DOWNLOAD_ERROR, downloadError, classifyDownloadError } from './download_errors.js';
-import { ModelStaging, sweepStaleStaging } from './download_store.js';
+import { ModelStaging, sweepStaleStaging, removeModelEntries } from './download_store.js';
 import { SubtitleError, SubtitleMlHelper } from './subtitles/ml_helper.js';
 import { SatSegmenter } from './subtitles/segmenter.js';
 import { TranslationEngine } from './subtitles/translation.js';
@@ -753,8 +753,76 @@ class SubtitleService {
     };
 
     this.clearGeneration = 0;
+    this.modelDeleteHooks = new Map();
     this.loadConfig();
     this.cleanLegacyModels({ removePartFiles: false });
+  }
+
+  /** 注册共享模型卸载前的停服钩子（避免 asr/translate 与 subtitle_service 循环引用） */
+  registerModelDeleteHook(modelKey, fn) {
+    if (!modelKey || typeof fn !== 'function') return;
+    if (!this.modelDeleteHooks.has(modelKey)) this.modelDeleteHooks.set(modelKey, []);
+    this.modelDeleteHooks.get(modelKey).push(fn);
+  }
+
+  /** 安全卸载指定阶段模型（'asr' | 'segment' | 'translate' | 'all'），只删对应文件与封条 */
+  async deleteModel(targetModel = 'all') {
+    if (this.downloadState.active) {
+      return { ok: false, error: 'DOWNLOAD_IN_PROGRESS' };
+    }
+    const keys =
+      targetModel === 'all'
+        ? [...MODEL_ORDER]
+        : MODEL_ORDER.includes(targetModel)
+        ? [targetModel]
+        : null;
+    if (!keys) {
+      return { ok: false, error: 'INVALID_MODEL_KEY' };
+    }
+
+    // 先停掉字幕流水线，再执行关联共享服务（语音输入 / 快速翻译）的停服钩子
+    this.stopServers();
+    if (this.state !== 'stopped') {
+      this.state = 'stopped';
+      this.modelsLoaded = false;
+      this.loadingStage = 0;
+    }
+    for (const k of keys) {
+      const hooks = this.modelDeleteHooks.get(k) || [];
+      for (const fn of hooks) {
+        try {
+          await fn();
+        } catch (e) {
+          console.warn(`[Subtitles] delete hook failed (${k}):`, e?.message || e);
+        }
+      }
+    }
+
+    const relPaths = [];
+    for (const k of keys) {
+      const spec = MODEL_SPECS[k];
+      if (!spec) continue;
+      for (const f of spec.files) {
+        relPaths.push(f.dst || f.src);
+      }
+      if (spec.dstPrefix) {
+        relPaths.push(spec.dstPrefix);
+      }
+    }
+
+    const { removed } = removeModelEntries(SUBTITLE_MODELS_DIR, relPaths, {
+      stagingKeys: keys,
+      markKeys: keys,
+    });
+    if (this.downloadState.targetModel && keys.includes(this.downloadState.targetModel)) {
+      this.downloadState.phase = 'idle';
+      this.downloadState.downloadedBytes = 0;
+      this.downloadState.progressPercent = 0;
+      this.downloadState.error = null;
+      this.downloadState.updatedAt = Date.now();
+    }
+    this.broadcastStatus();
+    return { ok: true, deleted: keys, removed };
   }
 
   loadConfig() {
@@ -2351,6 +2419,28 @@ class SubtitleService {
       const state = this.cancelDownload();
       res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       res.end(JSON.stringify({ ok: true, downloadState: state }));
+      return;
+    }
+
+    // 4.5 卸载模型（支持单阶段 asr | segment | translate 或 all）
+    if (pathname === '/api/subtitles/models/delete' && req.method === 'POST') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', async () => {
+        let model = 'all';
+        try {
+          if (chunks.length > 0) {
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+            if (body && typeof body.model === 'string') model = body.model;
+          }
+        } catch {}
+        const result = await this.deleteModel(model);
+        res.writeHead(
+          result.ok ? 200 : result.error === 'DOWNLOAD_IN_PROGRESS' ? 409 : 400,
+          { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        );
+        res.end(JSON.stringify(result));
+      });
       return;
     }
 

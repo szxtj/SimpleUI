@@ -17,6 +17,11 @@ try {
   console.error('[MediaService] Failed to create media directory:', err);
 }
 
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB raw body limit
+const MAX_JSON_BYTES = 1024 * 1024; // 1 MB limit for delete/GC control bodies
+
+const SAFE_MEDIA_NAME_RE = /^(?!\.)(?!.*\.\.)[a-zA-Z0-9_\-\.]+$/;
+
 const MIME_MAP = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -107,7 +112,7 @@ class MediaService {
     if (!item || typeof item !== 'string') return '';
     const match = item.match(/\/api\/media\/([a-zA-Z0-9_\-\.]+)/);
     const fname = match ? match[1] : path.basename(item);
-    return /^[a-zA-Z0-9_\-\.]+$/.test(fname) ? fname : '';
+    return SAFE_MEDIA_NAME_RE.test(fname) ? fname : '';
   }
 
   /**
@@ -162,7 +167,9 @@ class MediaService {
     const targetPath = path.join(this.mediaDir, filename);
 
     if (!fs.existsSync(targetPath)) {
-      fs.writeFileSync(targetPath, buffer);
+      const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, buffer);
+      fs.renameSync(tmpPath, targetPath);
       console.log(`[MediaService] Saved new media file: ${filename} (${(buffer.length / 1024).toFixed(1)} KB)`);
     } else {
       console.log(`[MediaService] Deduplicated existing media file: ${filename}`);
@@ -232,6 +239,7 @@ class MediaService {
         const filePath = path.join(this.mediaDir, file);
         try {
           const stat = fs.statSync(filePath);
+          if (!stat.isFile()) continue;
           if (now - stat.mtimeMs < graceMs) {
             continue;
           }
@@ -320,9 +328,25 @@ class MediaService {
     const originalFilename = decodeURIComponent(req.headers['x-original-filename'] || '');
 
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
+    let totalBytes = 0;
+    let aborted = false;
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_UPLOAD_BYTES) {
+        aborted = true;
+        if (!res.headersSent) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Upload payload exceeds 50 MB limit' }));
+        }
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
 
     req.on('end', () => {
+      if (aborted) return;
       try {
         const bodyBuffer = Buffer.concat(chunks);
 
@@ -385,8 +409,24 @@ class MediaService {
    */
   handleDelete(req, res) {
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
+    let totalBytes = 0;
+    let aborted = false;
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_JSON_BYTES) {
+        aborted = true;
+        if (!res.headersSent) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Request body too large' }));
+        }
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => {
+      if (aborted) return;
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
         const filenames = Array.isArray(body.filenames) ? body.filenames : [];
@@ -414,8 +454,24 @@ class MediaService {
    */
   handleGC(req, res) {
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
+    let totalBytes = 0;
+    let aborted = false;
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_JSON_BYTES) {
+        aborted = true;
+        if (!res.headersSent) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Request body too large' }));
+        }
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => {
+      if (aborted) return;
       try {
         const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf-8')) : {};
         const activeList = Array.isArray(body.activeFilenames) ? body.activeFilenames : [];
@@ -441,7 +497,7 @@ class MediaService {
    * Serves a stored media file with immutable caching headers.
    */
   handleServeFile(filename, req, res) {
-    if (!filename || !/^[a-zA-Z0-9_\-\.]+$/.test(filename)) {
+    if (!filename || !SAFE_MEDIA_NAME_RE.test(filename)) {
       res.writeHead(400, { 'Content-Type': 'text/plain' });
       res.end('Invalid filename');
       return;
@@ -456,16 +512,26 @@ class MediaService {
 
     try {
       const stat = fs.statSync(filePath);
+      if (!stat.isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Media file not found');
+        return;
+      }
       const ext = path.extname(filename).toLowerCase();
       const contentType = MIME_MAP[ext] || 'application/octet-stream';
 
-      res.writeHead(200, {
+      const headers = {
         'Content-Type': contentType,
         'Content-Length': stat.size,
         'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-      });
+      };
+      if (ext === '.svg') {
+        headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+      }
+      res.writeHead(200, headers);
 
       if (req.method === 'HEAD') {
         res.end();
@@ -487,23 +553,37 @@ class MediaService {
    */
   handleStats(req, res) {
     try {
+      const url = new URL(req.url || '/api/media/stats', 'http://127.0.0.1');
+      const graceParam = url.searchParams.get('grace');
+      const graceSeconds =
+        graceParam !== null && Number.isFinite(Number(graceParam)) && Number(graceParam) >= 0
+          ? Number(graceParam)
+          : 300;
+      const graceMs = graceSeconds * 1000;
+      const now = Date.now();
       let fileCount = 0;
       let totalBytes = 0;
-      // 供设置页「清理未使用图片」用：未被任何会话引用的文件 = 可清理
+      // 供设置页「清理未使用图片」用：与 runGC 口径完全一致（扣除宽限期内的草稿图）
       const referenced = this.getReferencedFilenames();
       let orphanCount = 0;
       let orphanBytes = 0;
+      let protectedRecentCount = 0;
       if (fs.existsSync(this.mediaDir)) {
         const files = fs.readdirSync(this.mediaDir);
         for (const file of files) {
           if (file.startsWith('.')) continue;
           try {
             const stat = fs.statSync(path.join(this.mediaDir, file));
+            if (!stat.isFile()) continue;
             fileCount++;
             totalBytes += stat.size;
             if (!referenced.has(file)) {
-              orphanCount++;
-              orphanBytes += stat.size;
+              if (graceMs > 0 && now - stat.mtimeMs < graceMs) {
+                protectedRecentCount++;
+              } else {
+                orphanCount++;
+                orphanBytes += stat.size;
+              }
             }
           } catch {
             // ignore
@@ -519,6 +599,8 @@ class MediaService {
         orphanCount,
         orphanBytes,
         orphanMB: (orphanBytes / (1024 * 1024)).toFixed(2),
+        protectedRecentCount,
+        gracePeriodSeconds: graceSeconds,
       }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });

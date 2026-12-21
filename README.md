@@ -13,7 +13,7 @@
   React 19 · TypeScript · Vite · Tailwind CSS · KaTeX · Pyodide · Swift / WebKit · Apple Silicon
 </p>
 
-SimpleUI 为 [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) 深度适配，内置 Mference、Maple MLX 与 Qwen 3.5 9B 三个由 App 托管的本地引擎，支持 [DeepSeek 官方 API](https://api-docs.deepseek.com/)，并通过 OpenAI 兼容接口连接 Ollama、vLLM、llama.cpp server、LM Studio 等推理服务。
+SimpleUI 为 [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) 深度适配，内置 Mference、Maple MLX 与 Qwen 3.5 9B 三个本地引擎，并将 [DeepSeek 官方 API](https://api-docs.deepseek.com/) 与本地引擎作为同一级别的五源 Chat Model 统一托管。
 
 ---
 
@@ -32,10 +32,10 @@ SimpleUI 为 [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) 深度�
 ## 核心亮点
 
 - **本地优先**：模型推理、知识库、语音识别、语音合成、OCR 识图、字幕和翻译都在本机完成；无需自行安装或配置 Python 环境、向量数据库或云端 API。
-- **模型集成服务**：统一托管四个基础模型引擎（TTF / Mference / Maple MLX / Qwen 3.5 9B）、Qwen3-ASR / Confucius4-R2T2 双引擎语音输入、Qwen3-TTS 语音合成、PaddleOCR-VL 视觉文档识别、R2T2 流式字幕、Index-Translate 独立端侧快速翻译与 CoreML 断句模型；提供统一服务控制面板，支持全模型并发测速下载、模型断点续传、同款权重与运行时共享（Maple 与 Qwen 3.5 9B 共用一份 MLX 运行时）与进程按需启闭。
+- **模型集成服务**：统一托管 **Chat Model**（TTF / Mference / Maple MLX / Qwen 3.5 9B / DeepSeek API 五源同级切换）、Qwen3-ASR / Confucius4-R2T2 双引擎语音输入、Qwen3-TTS 语音合成、PaddleOCR-VL 视觉文档识别、R2T2 流式字幕、Index-Translate 独立端侧快速翻译与 CoreML 断句模型；提供统一四态服务控制面板（就绪绿 / 待命天蓝 / 启动黄 / 离线红）、模型并发测速下载与断点续传、一键卸载模型权重、共享 `IdleUnloadController` 按需待命与闲置自动释放，以及存储空间概览与孤儿文件清理。
 - **视觉图文识别（OCR 提取 Markdown）**：快捷键 `⌘⇧2` 框选屏幕任意区域，由端侧多模态模型 PaddleOCR-VL 自动提取结构化 Markdown（段落、表格、LaTeX 公式、图表）存入剪贴板；纯按需运行，闲置超时自动释放显存。
-- **DeepSeek API 深度适配**：官方 Base URL / API Key / 模型 / 上下文 / 温度 / top_p / 推理强度 / 停止串 / 系统提示词独立配置，直接请求官方接口，并针对缓存命中做上下文修剪。
-- **离线维基 RAG**：Kiwix ZIM + 多通道检索 + 原文直注；不摘要、不改写、不机械截断，答案带可点击引用。
+- **DeepSeek API 一等集成**：在统一的「聊天模型」服务中与本地引擎同级管理，自动检测连通性并点亮绿灯，支持与离线维基 RAG、快捷翻译详解模式直接协同，并针对官方缓存命中做上下文修剪。
+- **离线维基 RAG**：Kiwix ZIM + 多通道检索 + 原文直注；不摘要、不改写、不机械截断，答案带可点击引用；纯 `.zim` 文件选择，未选文件自动待命（`standby`）、选中即启、丢失标红，大小窗口均支持 DeepSeek 与本地模型共用知识库。
 - **浏览器式多标签侧栏**：右侧集成统一的多标签页抽屉（离线维基检索 / 百科条目 / 回答源码 / 原生大图预览），支持多标签并发切换、拖拽分栏与实时尺寸 HUD，Spotlight 浮窗具备同款轻量单页层。
 - **长对话虚拟化与刻度定位**：采用基于几何测量的虚拟窗口化渲染（20 轮内原生全量挂载，长会话动态预算挂载），彻底消除长对话卡顿掉帧；右侧配备轮次定位轨（Turn Rail），支持悬停预览与一键直达跳转。
 - **实时双语字幕**：SOTA SaT 断句、R2T2 流式识别、Index-Translate 整句翻译，原文实时、译文按句追加。
@@ -53,9 +53,8 @@ React 前端 / Swift 原生窗口
         ▼
 Node.js 代理（127.0.0.1:31235）
         │
-        ├── 基础模型服务（TTF :1235 / Mference :1241 / Maple MLX :1242 / Qwen 3.5 9B :1243 / OpenAI 兼容）
-        ├── DeepSeek 官方 API（云端）
-        ├── 离线维基 RAG（Kiwix :31236 + 本地 ZIM）
+        ├── 聊天模型服务（TTF :1235 / Mference :1241 / Maple MLX :1242 / Qwen 3.5 9B :1243 / DeepSeek API）
+        ├── 离线维基 RAG（Kiwix :31236 + 本地 .zim 文件）
         ├── 语音输入（Qwen3-ASR-0.6B MLX / R2T2 audio.cpp · :1236 · 按需）
         ├── 语音合成（Qwen3-TTS 1.7B · MLX :1237 · 现场加载）
         ├── 视觉文档识别（PaddleOCR-VL 1.6 · MLX :1238 · 按需）
@@ -76,11 +75,11 @@ Node.js 代理（127.0.0.1:31235）
 | R2T2 字幕识别 | `1250` | 追加式流式识别，原生标点（字幕流水线第 1 级） |
 | Index-Translate 字幕翻译 | `1249` | 专精神经机器翻译（字幕流水线第 3 级，与快速翻译 1248 并行独立运行） |
 | 快速翻译端侧引擎 | `1248` | `⌃Space` 快速划选翻译（llama-server 独立实例，4096 上下文，闲置超时自动卸载） |
-| 文件夹检索（EmbeddingGemma-2） | `—`（随代理进程） | 独立窗口的本地语义 / 图文检索；模型手动下载，开窗加载、关窗即卸载 |
-| 基础模型 | `1235` / `1241` / `1242` / `1243` | TTF / Mference / Maple MLX / Qwen 3.5 9B / 兼容 OpenAI 的推理服务 |
-| Maple MLX 运行时 | `—` | 独立 Python venv（约 363 MB），随 App 分发 |
-| Qwen 3.5 9B 运行时 | `—` | 随包 TTS/OCR Python（mlx-vlm 0.7.9，约 821 MB），与语音合成/OCR 共用，支持图片输入 |
-| DeepSeek API | 云端 | 官方 API：对话、推理与快捷翻译详解模式 |
+| 文件夹检索（EmbeddingGemma-2） | `—`（随代理进程） | 独立窗口的本地语义 / 图文检索；模型手动下载，开窗加载、关窗即卸载（默认 3 分钟闲置释放） |
+| 聊天模型（Chat Model） | `1235` / `1241` / `1242` / `1243` / 云端 | TTF / Mference / Maple MLX / Qwen 3.5 9B / DeepSeek API；启动均不自动加载本地模型（`standby`），其中 Maple 与 Qwen 3.5 9B 支持按需唤醒与闲置自动释放（默认 30 分钟） |
+| Maple MLX 运行时 | `—` | 独立 Python venv（约 376 MB），随 App 分发 |
+| Qwen 3.5 9B 运行时 | `—` | 随包 TTS/OCR Python（mlx-vlm 0.7.9，约 804 MB），与语音合成/OCR 共用，支持图片输入 |
+| DeepSeek API | 云端 | 官方 API：对话、推理、知识库检索规划与快捷翻译详解模式 |
 
 > 基础模型本体与权重不随本仓库分发，需要用户自行准备；语音输入、TTS、OCR、字幕与快速翻译模型均可在应用内「服务管理」面板一键并发自动测速下载与断点续传。同款资源系统自动复用、不重复下载：R2T2 与 Index-Translate 权重在字幕与语音输入/快速翻译之间共享；Qwen 3.5 9B 的运行时与语音合成/OCR 共用（mlx-vlm）；语音输入的两个引擎各自独立下载、互不覆盖。
 
@@ -107,7 +106,8 @@ SimpleUI 使用本地 Kiwix ZIM 构建端到端离线知识库。核心原则是
 - 长条目只做“目录路由”，保留完整引言，不机械截断正文。
 - 公式以 LaTeX 保留，表格以管道表/结构化数据保留，图片与图注在右侧多标签面板中还原。
 - 采用**浏览器式多标签面板**：支持离线检索、百科条目、引用原文及原图的多标签并发浏览与回溯，无缝支持新开标签、拖拽分栏与双击复位。
-- 需要本地 ZIM 文件；运行时已随包分发，路径可在「服务管理 → 知识库」中配置。
+- 需要本地 `.zim` 文件；运行时已随包分发。在「服务设置 → 知识库」中直接选择 `.zim` 文件即可（**无手动开关与路径输入框**）：未选择文件时为天蓝灯 `standby`；选中有效文件后立即拉起 `kiwix-serve` 并亮绿灯，主窗口与 Spotlight 输入框才会出现「知识库」RAG 开关按钮（无置灰态）；若已选文件丢失或外置盘拔出则转为红灯离线并自动隐藏按钮（放大镜搜索按钮常驻，会话原有开关记忆保留）。
+- **主窗口与 Spotlight 均支持在 DeepSeek 与本地模型下启用离线维基 RAG**，检索规划由当前激活的 Chat Model 担任。
 
 ### 中文检索为什么准
 
@@ -121,19 +121,18 @@ SimpleUI 使用本地 Kiwix ZIM 构建端到端离线知识库。核心原则是
 
 ## 模型集成服务
 
-### 基础模型与 DeepSeek API
+### 聊天模型（Chat Model）
 
-- 本地深度适配 **TurboFieldfare**（默认端口 `1235`），同时支持 **Mference**（默认端口 `1241`）、**Maple MLX**（默认端口 `1242`）与 **Qwen 3.5 9B**（默认端口 `1243`）。四个引擎两两互斥，切换时自动释放上一个引擎占用的显存。
-- **Maple MLX 走官方 [mlx-lm](https://github.com/deepgrove-ai/mlx-lm-deepgrove) 运行时**：载入 Maple Preview 20B-A1B（deepgrove/maple-preview-2bit-mlx）；运行时依赖（约 311 MB）与权重（5.31 GB）都在「服务管理 → 基础模型服务」里一键下载，内置的只有 mlx-lm 与 Maple 原生内核两个 wheel（约 0.5 MB），因此不随包分发大文件。与语音/合成/字幕/翻译/视觉识别一致，**运行时与权重路径由 App 托管且固定，不提供路径选择**（`Application Support/SimpleUI/{runtimes,models}/maple-*`）。
-- **DeepSeek 官方 API 是一等 Provider**：独立配置 Base URL、API Key、模型、上下文窗口、温度、top_p、推理强度、停止串与系统提示词；请求直接发往 `api.deepseek.com`，不经过本地推理进程。
-- DeepSeek 模式针对官方缓存行为做上下文修剪（批量修剪到 70% 水位），减少缓存失效与重复 prefill。
-- 通过 OpenAI 兼容接口连接 Ollama、vLLM、llama.cpp server、LM Studio 等。
-- 服务管理面板提供启停、状态、参数调优、日志与模型目录浏览；切换本地基础引擎时执行显存互斥释放（四个引擎两两互斥）。
-- 本地上游项目与模型权重需自行准备，详见 [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) / [Mference](https://github.com/NeelM0906/Mference)；Maple MLX 的运行时与权重由 App 托管下载；DeepSeek 只需在设置中填写 API Key。
-- **四个本地引擎的采样参数（温度 / top-p / top-k / min-p / 重复惩罚 / 存在惩罚）统一在「设置 → 对话模型」里调整**，服务管理面板只管进程参数；最大生成长度恒为上下文的 50%。Maple 各默认值取官方/社区推荐（temp 1.0、top-p 0.95、top-k 40、min-p 0.05、重复惩罚 1.15）；Qwen 3.5 9B 取官方 README 的「非思考·通用任务」一组（temp 0.7、top-p 0.8、top-k 20、min-p 0、presence 1.5、repetition 1.0）。
-- **Qwen 3.5 9B 是「默认不推理」的通用问答引擎，支持图片输入**：权重为 mlx-community/Qwen3.5-9B-4bit（约 5.95 GB，11 个文件，含完整视觉塔），经随包 TTS/OCR Python 的 **mlx-vlm** 服务（与语音合成/OCR 共用运行时，App 体积零增长）提供 OpenAI 兼容接口；**思考开关在对话框底部**，按每条消息下发 `enable_thinking`，关闭时直接给答案、开启时先推理再回答。
+- **统一五源模型管理**：「服务设置 → 聊天模型」将原来的 Chat Mode 与 Base Mode 合并，统一管理 **TurboFieldfare**（`:1235`）、**Mference**（`:1241`）、**Maple MLX**（`:1242`）、**Qwen 3.5 9B**（`:1243`）与 **DeepSeek 官方 API**（云端），并移除了第三方自定义 Provider。四个本地引擎两两互斥，切换时自动释放上一个引擎占用的显存。
+- **极简一致的配置面板**：主界面仅暴露「上下文窗口」「温度」「系统提示词」三项核心参数，端口、目录、推理深度、Base URL、自定义模型 ID 与运行日志统一收进底部默认折叠的「高级选项」抽屉；点击 Tab 仅查看/编辑，点击确认按钮才真正切换模型。
+- **启动待命与闲置自动释放**：所有本地模型在 App 启动时均不自动加载，资产完备时统一显示 `standby`（天蓝灯），首条对话或翻译详解请求时由 `ensureRunning()`（基于 `SingleflightRunner` 单飞冷启动）透明唤醒；其中由 SimpleUI 全权托管的 **Maple MLX** 与 **Qwen 3.5 9B** 支持闲置自动释放显存（默认 **30 分钟**，可在高级选项中调整），切换时直接进入 `standby` 不强制冷启动。
+- **统一协议层与精准上下文预算**：
+  - `server/model_protocol.js` 统一处理五个模型的 `model` 线缆字段与思考开关协议（兼容 `mlx-vlm`、`mlx-lm`、TTF、Mference 与 DeepSeek），供对话与翻译详解复用。
+  - `server/context_budget.js` 实现五源隔离的 token EMA 校准（仅在无引用且无图片的干净轮次更新）、视觉能力感知的图片 token 计费、滑动窗口裁剪、RAG 上下文截断与单轮溢出拦截；输入区 `ContextRing` 以扣除输出预留后的可用输入预算（`maxContext - maxTokens`）为准。
+- **Maple MLX 与 Qwen 3.5 9B**：Maple preview 20B-A1B（权重约 5.31 GB）与 Qwen 3.5 9B（权重约 5.95 GB，含视觉塔，经 `mlx-vlm` 提供接口、默认不推理）均在设置面板内一键下载并支持一键卸载；运行时随 App 分发，不提供路径选择。
+- **DeepSeek 官方 API**：作为一等 Provider 独立管理 API Key、Base URL 与模型，确认连通后同样点亮绿灯，并针对官方缓存行为做上下文修剪；默认采样参数与各引擎官方推荐一致，最大生成长度恒为上下文的 50%。
 - Maple 的 Flash head 默认**关闭**：该开关需与权重配套，对当前发布的 2-bit 权重开启会导致输出异常（token 级抄写错误），宁慢勿错。
-- 说明：DeepSeek 模式会自动关闭知识库入口；离线维基 RAG 面向本地模型链路。
+- 状态栏菜单展示统一的四态指示灯（就绪绿 / 待命天蓝 / 启动黄 / 离线红），点击任意服务项直接跳转至对应的设置标签页。
 
 ### 全局语音输入
 
@@ -206,12 +205,11 @@ SimpleUI 的实时字幕完全在 Apple Silicon 本地运行：**音频不上传
 - 全局快捷键 `⌃ Control + Space`，原生非激活浮窗，不抢当前应用焦点。
 - 快速与详解两种模式，`Enter` 翻译、`⌘C` 复制、双向 TTS。
 - **快速模式**：端侧 Index-Translate-2B 翻译小模型（默认端口 `1248`），与实时字幕服务的翻译引擎（端口 `1249`）**独立并行运行、互不干扰**；两者共用同一份静态 GGUF 模型文件（通过只读 mmap 共享显存页缓存，不重复占盘），各自拥有独立的上下文预算（快速翻译支持 4096 上下文与 1200 字符长段自动分块）与闲置自动卸载机制。
-- **详解模式**：DeepSeek 官方 API 或基础模型服务（当前激活引擎），采样参数沿用应用默认值，不提供配置项。
+- **详解模式**：自动跟随当前激活的 **Chat Model**（本地引擎或 DeepSeek API），若目标本地模型处于 `standby` 会自动按需唤醒；翻译专用提示词与采样参数独立内置，不提供额外模型选择。
 - 详解模式的结果区默认不可朗读：先在结果中划选文字，朗读按钮才会启用，并且只朗读选中的内容；快速模式仍是一键朗读整段结果。按钮不可用时会显示中英文提示，鼠标保持普通箭头。单击结果框内会取消选中，关闭再打开也会清空选区。
 - 结果区支持基础 Markdown 排版：标题、列表、引用、代码块、分割线，以及粗体、斜体、行内代码、删除线和链接；GFM 表格按列宽对齐渲染（表头加粗、支持左/中/右对齐、超长单元格折行不截断，仍是可选中复制的纯文本），多级标题按普通文本显示。
 - 结果区使用原生可选文本视图，支持 `⌘C`、`⌘A` 和右键复制，并带有轻量圆角容器与强调色选中边框。
-- 配置全部收归「服务控制面板 → 快速翻译服务」：设置页只保留应用设置与模型设置，不再出现翻译模型、Provider 或采样参数。
-- DeepSeek 配置只有一份（API Key / Base URL / 模型），与「模型设置」里的 DeepSeek 完全独立、互不读写；原生浮窗统一经本机网关 `/api/translate/v1` 调用，由服务端按模式选择后端。
+- 配置全部收归「设置 → 服务设置 → 快速翻译」：快速模式（本地 `Index-Translate-2B`）与详解模式（跟随当前 Chat Model）并存展示，不再使用 Tab 分隔，也不再单独维护一套 DeepSeek 密钥；原生浮窗统一经本机网关 `/api/translate/v1` 调用。
 - 服务端未连接时自动重连 3 次后给出中英文错误提示；不再使用 3 秒硬超时，详解等较长结果可以正常返回。
 
 ### 文件夹快速检索
@@ -267,9 +265,8 @@ SimpleUI 的实时字幕完全在 Apple Silicon 本地运行：**音频不上传
 
 - Node.js ≥ 18
 - macOS 15+（构建原生 App）
-- 可选：本地基础模型服务（TTF / Mference / Maple MLX / Qwen 3.5 9B / Ollama / vLLM / llama.cpp / LM Studio）
-- 可选：DeepSeek API Key（云端对话/翻译）
-- 可选：本地 Kiwix ZIM 文件（离线维基）
+- 可选：本地聊天模型服务（TTF / Mference / Maple MLX / Qwen 3.5 9B）或 DeepSeek API Key
+- 可选：本地 Kiwix `.zim` 文件（离线维基）
 
 ### 一键启动
 
@@ -297,14 +294,15 @@ npm run dev
 
 ### 模型与知识库
 
-- 基础模型：自行准备 TTF / Mference 本体与权重；Maple MLX 的权重（约 5.31 GB）与 Qwen 3.5 9B 的权重（约 5.95 GB，含视觉塔）都在「服务管理 → 基础模型服务」里一键下载；运行时全部随 App 分发（Maple 用 mlx-lm，Qwen 3.5 9B 用与语音合成/OCR 共用的 mlx-vlm），不需要额外安装；也可连接其它 OpenAI 兼容服务，或在设置中直接配置 DeepSeek API Key。
+- 聊天模型：自行准备 TTF / Mference 本体与权重；Maple MLX（约 5.31 GB）与 Qwen 3.5 9B（约 5.95 GB，含视觉塔）均在「设置 → 聊天模型」里一键下载与卸载；运行时随 App 分发（Maple 用 mlx-lm，Qwen 3.5 9B 用与语音合成/OCR 共用的 mlx-vlm）；也可在同面板配置 DeepSeek API Key。
 - 语音输入模型：默认 Qwen3-ASR-0.6B-8bit（约 964 MB，MLX）在「服务管理 → 语音输入服务」下载；切到 Confucius4-R2T2 Q8_0（约 2.31 GB）时可直接复用字幕服务那份静态权重文件，无需重复下载或多占磁盘。
 - 语音合成模型：在「服务管理 → 语音合成服务」一键测速下载 Qwen3-TTS 1.7B 模型（约 2.51 GB；语音 codec 与旧版字节相同，会被完整性校验直接复用）。
 - 视觉 OCR 模型：在「服务管理 → 视觉图文识别服务」一键测速下载 PaddleOCR-VL 1.6 模型（约 1.02 GB）。
 - 字幕模型：在「服务管理 → 实时字幕服务」下载，包含 R2T2、SaT、Index-Translate 与 tokenizer。
 - 模型下载采用**暂存 → 提交**：文件先写入 `<模型目录>/.incoming/<模型>/`，全部到齐并逐个校验后才一次性移动到正式目录。因此下载途中目标目录里不会出现半成品，两条下载也不会写坏同一份文件；取消会清空暂存，失败保留暂存以便下次断点续传（超过 7 天的残留会在下次下载时自动清理）。提交完成后会在模型目录写一个 `.ready-*` 封条，作为「这批文件已校验完整」的凭据。
 - 快速翻译模型：在「服务管理 → 快速翻译服务」一键下载或直接复用实时字幕的 Index-Translate-2B Q4_K_M 权重（约 1.22 GB）。
-- 离线维基：在「服务管理 → 知识库」中指定本地 ZIM 文件。
+- 模型卸载与存储清理：所有由用户下载的模型均提供二次确认卸载按钮；「设置 → 存储与媒体」提供统一的存储空间统计、过期下载暂存清理与孤儿 TTS 音频垃圾回收。
+- 离线维基：在「设置 → 知识库」中直接选择本地 `.zim` 文件即可自动启用（未选择时为 `standby`，清除或文件丢失后自动停服）。
 
 ---
 
@@ -322,7 +320,11 @@ SimpleUI/
 │   ├── asr_service.js    语音输入托管服务（:1236 · 双引擎：Qwen3-ASR / R2T2）
 │   ├── asr/              Qwen3-ASR 的 Python 包装服务（mlx-audio，复用 tts/python 运行时）
 │   ├── asr_model_download.js  Qwen3-ASR 权重下载器（双源测速 + 断点续传）
-│   ├── qwen_qa_server.sh  Qwen 3.5 9B 引擎启动脚本（mlx-lm :1243，复用 Maple 运行时）
+│   ├── idle_lifecycle.js 统一闲置自动释放（IdleUnloadController）与单飞冷启动（SingleflightRunner）
+│   ├── model_protocol.js Chat Model 线缆模型名与思考开关协议层（对话 / 翻译共用）
+│   ├── context_budget.js 五源隔离上下文预算、EMA 校准与滑窗/RAG 截断
+│   ├── storage_service.js 存储空间统计、下载暂存测量与媒体/音频清理
+│   ├── qwen_qa_server.sh  Qwen 3.5 9B 引擎启动脚本（mlx-vlm :1243，复用 TTS/OCR 运行时）
 │   ├── qwen_qa_download.js  Qwen 3.5 9B 权重下载器（HF 清单 + 断点续传）
 │   ├── wiki_service.js   Kiwix 离线维基服务（:31236）
 │   ├── ocr/              Python MLX-VLM OCR 推理服务

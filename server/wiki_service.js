@@ -96,23 +96,25 @@ export function getAllVariants(text) {
 
 // 说明：命名空间前缀过滤已改为「数据表 + 前缀比对」（见下方 NON_ARTICLE_NAMESPACE_PREFIXES）。
 
-function loadStoredZimPath() {
-  try {
-    if (fs.existsSync(CONFIG_FILE)) {
-      const data = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf-8'));
-      if (data && data.zimPath) return data.zimPath.trim();
-    }
-    if (fs.existsSync(DEV_CONFIG_FILE)) {
-      const data = JSON.parse(fs.readFileSync(DEV_CONFIG_FILE, 'utf-8'));
-      if (data && data.zimPath) return data.zimPath.trim();
-    }
-  } catch (e) {
-    // ignore
-  }
-  return null;
+function expandTilde(p) {
+  if (!p || typeof p !== 'string') return '';
+  const t = p.trim();
+  if (t === '~') return process.env.HOME || '';
+  if (t.startsWith('~/')) return path.join(process.env.HOME || '', t.slice(2));
+  return t;
 }
 
-// 读取持久化的知识库服务配置：ZIM 路径 + 服务总开关
+function isValidZimFile(filePath) {
+  if (!filePath || typeof filePath !== 'string') return false;
+  if (!filePath.toLowerCase().endsWith('.zim')) return false;
+  try {
+    return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// 读取持久化的知识库服务配置：ZIM 文件路径 + 服务端口（无手动开关，默认未选择文件 = standby）
 function loadStoredConfig() {
   try {
     let data = null;
@@ -124,21 +126,19 @@ function loadStoredConfig() {
     if (data) {
       const port = Number(data.port);
       return {
-        zimPath: (data.zimPath || '').trim() || null,
-        enabled: data.enabled !== undefined ? data.enabled !== false : true,
+        zimPath: (data.zimPath || '').trim(),
         port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_KIWIX_PORT,
       };
     }
   } catch (e) {
     // ignore
   }
-  return { zimPath: null, enabled: true, port: DEFAULT_KIWIX_PORT };
+  return { zimPath: '', port: DEFAULT_KIWIX_PORT };
 }
 
-function saveStoredConfig(zimPath, enabled, port) {
+function saveStoredConfig(zimPath, port) {
   const payload = {
     zimPath: (zimPath || '').trim(),
-    enabled: enabled !== false,
     port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_KIWIX_PORT,
   };
   try {
@@ -1196,7 +1196,9 @@ async function pickSenseWithMainModel(question, senses, signal, modelRef = null)
 class WikiService {
   constructor() {
     this.kiwixProcess = null;
-    this.currentZimPath = null;
+    const stored = loadStoredConfig();
+    // 直接从持久化配置载入所选 .zim 文件路径；未选择时为空字符串（standby 待命）
+    this.currentZimPath = stored.zimPath || '';
     this.contentId = null;
     this.bookTitle = '知识库';
     this.articleCount = 0;
@@ -1204,58 +1206,34 @@ class WikiService {
     this.isOnline = false;
     this.isStarting = false;
     this.scanInterval = null;
-    // 知识库服务总开关：关闭时完全停服（不拉起 kiwix、不自动重连）
-    const stored = loadStoredConfig();
-    this.enabled = stored.enabled;
-    // 服务监听端口（可在设置中修改；kiwix 拉起与检索/内容请求全链路使用）
+    // 兼容历史字段读取：不再提供手动总开关，完全由是否选中有效 .zim 文件驱动
+    this.enabled = true;
+    // 服务监听端口（可在高级选项中修改；kiwix 拉起与检索/内容请求全链路使用）
     this.port = stored.port;
   }
 
-  // Find ZIM file strictly by verifying path existence (prioritizing standard built-in wiki folder and user config)
+  // 严格只校验当前选中的单个 .zim 文件（不再回退扫描目录或硬编码外置盘路径）
   findZimFile(preferredPath) {
-    const builtInWikiDir = path.join(userConfigDir, 'wiki');
-    try {
-      if (!fs.existsSync(builtInWikiDir)) fs.mkdirSync(builtInWikiDir, { recursive: true });
-    } catch {}
-    const expandTilde = (p) => {
-      if (!p || typeof p !== 'string') return '';
-      const t = p.trim();
-      if (t === '~') return process.env.HOME || '';
-      if (t.startsWith('~/')) return path.join(process.env.HOME || '', t.slice(2));
-      return t;
-    };
-    const candidates = [
-      expandTilde(preferredPath),
-      expandTilde(loadStoredZimPath()),
-      builtInWikiDir,
-      '/Volumes/JustinSSD/wikipedia/wikipedia_zh_all_maxi_2026-08.zim',
-    ].filter(Boolean);
-    const target = candidates.find((c) => {
-      try {
-        if (!fs.existsSync(c)) return false;
-        const st = fs.statSync(c);
-        if (st.isFile() && c.endsWith('.zim')) return true;
-        if (st.isDirectory()) return fs.readdirSync(c).some((f) => f.endsWith('.zim'));
-      } catch {}
-      return false;
-    }) || '';
-    if (!target) return null;
+    const raw = preferredPath !== undefined ? preferredPath : this.currentZimPath;
+    const expanded = expandTilde(raw);
+    return isValidZimFile(expanded) ? expanded : null;
+  }
 
-    try {
-      if (!fs.existsSync(target)) return null;
-      const stat = fs.statSync(target);
-      if (stat.isFile() && target.endsWith('.zim')) {
-        return target;
-      }
-      if (stat.isDirectory()) {
-        const files = fs.readdirSync(target);
-        const zim = files.find((f) => f.endsWith('.zim'));
-        if (zim) return path.join(target, zim);
-      }
-    } catch (e) {
-      // ignore
-    }
-    return null;
+  /**
+   * 统一状态映射：
+   *  - 未选择文件：standby（天蓝灯）
+   *  - 已选择但文件丢失 / 非法 / 缺少二进制 / 服务离线：stopped（红灯）
+   *  - 正在拉起：starting（黄灯）
+   *  - 在线健康：running（绿灯）
+   */
+  deriveStatus() {
+    const selected = expandTilde(this.currentZimPath);
+    if (!selected) return 'standby';
+    if (!isValidZimFile(selected)) return 'stopped';
+    if (!this.findKiwixServeBin()) return 'stopped';
+    if (this.isOnline) return 'running';
+    if (this.isStarting) return 'starting';
+    return 'stopped';
   }
 
   // Find kiwix-serve executable
@@ -1335,19 +1313,18 @@ class WikiService {
 
   // Start or restart kiwix-serve daemon
   async startService(customPath) {
-    // 总开关关闭：确保没有任何 kiwix 进程在跑
-    if (!this.enabled) {
-      await this.stopService();
-      return false;
-    }
     if (this.isStarting) return false;
     this.isStarting = true;
 
     try {
-      const zimPath = this.findZimFile(customPath);
+      if (customPath !== undefined) {
+        this.currentZimPath = String(customPath || '').trim();
+      }
+      const zimPath = this.findZimFile(this.currentZimPath);
       if (!zimPath) {
         this.isOnline = false;
-        this.currentZimPath = customPath || loadStoredConfig().zimPath || null;
+        this.articleCount = 0;
+        this.contentId = null;
         this.isStarting = false;
         return false;
       }
@@ -1530,43 +1507,45 @@ class WikiService {
     }
   }
 
-  // 重启服务（应用新路径 / 端口后调用）：先停后起，避免旧端口上的存活实例造成端口冲突
+  // 重启服务（应用新文件 / 端口后调用）：先停后起，避免旧端口上的存活实例造成端口冲突
   async restartService() {
     await this.stopService();
-    return this.startService(this.currentZimPath || undefined);
+    return this.startService(this.currentZimPath);
   }
 
-  // 切换知识库服务总开关
-  async setEnabled(enabled) {
-    this.enabled = enabled !== false;
-    saveStoredConfig(this.currentZimPath, this.enabled, this.port);
-    if (this.enabled) {
-      await this.startService(this.currentZimPath || undefined);
+  // 兼容旧调用：无手动总开关后不再持久化 enabled
+  async setEnabled() {
+    if (this.findZimFile(this.currentZimPath)) {
+      await this.startService(this.currentZimPath);
     } else {
       await this.stopService();
     }
-    return this.enabled;
+    return true;
   }
 
   // Periodic health check & external disk disconnect/reconnect watcher
   initWatcher() {
-    this.startService();
+    if (this.findZimFile(this.currentZimPath)) {
+      this.startService(this.currentZimPath);
+    }
     if (this.scanInterval) clearInterval(this.scanInterval);
     this.scanInterval = setInterval(async () => {
-      // 0. 总开关关闭时不托管服务，并确保没有残留进程
-      if (!this.enabled) {
+      // 0. 未选择任何文件 → 保持待命 (standby)，并确保没有残留进程
+      if (!expandTilde(this.currentZimPath)) {
         if (this.kiwixProcess || this.isOnline) {
           await this.stopService();
         }
         return;
       }
 
-      // 1. 如果配置了 ZIM 路径，先检测文件是否在磁盘上依然存在 (支持硬盘弹出平滑断开)
-      if (this.currentZimPath && !fs.existsSync(this.currentZimPath)) {
+      // 1. 已选择文件但磁盘上不存在（例如移动硬盘弹出）→ 断开并回到红灯离线
+      const validPath = this.findZimFile(this.currentZimPath);
+      if (!validPath) {
         if (this.isOnline || this.kiwixProcess) {
           console.log(`[WikiService] 检测到 ZIM 文件已断开或被移走: ${this.currentZimPath}`);
           this.isOnline = false;
           this.articleCount = 0;
+          this.contentId = null;
           if (this.kiwixProcess) {
             try {
               this.kiwixProcess.kill('SIGKILL');
@@ -1575,15 +1554,20 @@ class WikiService {
             }
             this.kiwixProcess = null;
           }
+          try {
+            if (fs.existsSync(KIWIX_PID_FILE)) fs.unlinkSync(KIWIX_PID_FILE);
+          } catch (e) {
+            // ignore
+          }
         }
         return;
       }
 
       // 2. 文件就绪时检测服务健康状态；若断开或异常退出则自动重新拉起
       const alive = await this.checkHealth();
-      if (!alive && this.currentZimPath && fs.existsSync(this.currentZimPath)) {
+      if (!alive && !this.isStarting) {
         console.log(`[WikiService] 检测到 ZIM 服务离线但文件就绪，正在自动重新连接...`);
-        await this.startService(this.currentZimPath);
+        await this.startService(validPath);
       }
     }, 5000);
   }
@@ -2124,16 +2108,17 @@ class WikiService {
 
       // Check status
       if (pathname === '/api/wiki/status') {
+        const selected = expandTilde(this.currentZimPath);
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
-            enabled: this.enabled,
+            enabled: true,
             connected: this.isOnline,
-            // 与模型 / 语音服务对齐的 status 字段：running | starting | stopped。
-            // 前端左下角与状态栏菜单据此渲染统一的红 / 绿 / 黄三态。
-            status: this.isOnline ? 'running' : this.isStarting ? 'starting' : 'stopped',
+            // 四态：standby（未选文件）| running（绿灯）| starting（黄灯）| stopped（已选但文件丢失或离线）
+            status: this.deriveStatus(),
             port: this.port,
-            zimPath: this.currentZimPath,
+            zimPath: this.currentZimPath || null,
+            fileExists: selected ? isValidZimFile(selected) : false,
             contentId: this.contentId,
             bookTitle: this.bookTitle,
             articleCount: this.articleCount,
@@ -2143,56 +2128,39 @@ class WikiService {
         return;
       }
 
-      // 更新/保存知识库配置（ZIM 路径 / 端口 / 总开关），三种语义：
-      //   { enabled }                           → 仅切换总开关（开 = 立即拉起，关 = 立即停服）
-      //   { zimPath?, port?, saveOnly }         → 仅持久化，不动运行中的服务（前端「保存路径」）
-      //   { zimPath?, port?, restartIfRunning } → 持久化，运行中则重启使其生效（前端「保存并应用」）
+      // 更新/保存知识库配置（仅 .zim 文件选择 / 清除 / 端口修改）
       if (pathname === '/api/wiki/config' && req.method === 'POST') {
         let body = '';
         req.on('data', (chunk) => (body += chunk));
         req.on('end', async () => {
           try {
             const data = JSON.parse(body || '{}');
-            const statusPayload = () => ({
-              success: true,
-              enabled: this.enabled,
-              connected: this.isOnline,
-              status: this.isOnline ? 'running' : this.isStarting ? 'starting' : 'stopped',
-              port: this.port,
-              zimPath: this.currentZimPath,
-              articleCount: this.articleCount,
-              contentId: this.contentId,
-              bookTitle: this.bookTitle,
-            });
+            const statusPayload = () => {
+              const selected = expandTilde(this.currentZimPath);
+              return {
+                success: true,
+                enabled: true,
+                connected: this.isOnline,
+                status: this.deriveStatus(),
+                port: this.port,
+                zimPath: this.currentZimPath || null,
+                fileExists: selected ? isValidZimFile(selected) : false,
+                articleCount: this.articleCount,
+                mediaCount: this.mediaCount,
+                contentId: this.contentId,
+                bookTitle: this.bookTitle,
+              };
+            };
 
-            // 仅切换服务总开关（不影响 ZIM 路径 / 端口）
-            if (data.enabled !== undefined && !(data.zimPath || '').trim() && data.port === undefined) {
-              await this.setEnabled(data.enabled !== false);
+            // 兼容旧 { enabled } 请求：直接返回当前状态
+            if (
+              data.enabled !== undefined &&
+              data.clear === undefined &&
+              data.zimPath === undefined &&
+              data.port === undefined
+            ) {
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify(statusPayload()));
-              return;
-            }
-
-            const newPath = (data.zimPath || '').trim();
-
-            if (!newPath) {
-              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ error: 'Path cannot be empty' }));
-              return;
-            }
-
-            const exists = fs.existsSync(newPath);
-            if (!exists) {
-              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(
-                JSON.stringify({
-                  success: false,
-                  error: 'FILE_NOT_FOUND',
-                  message: '指定的 .zim 文件或目录不存在',
-                  connected: false,
-                  zimPath: newPath,
-                })
-              );
               return;
             }
 
@@ -2206,22 +2174,59 @@ class WikiService {
               this.port = portNum;
             }
 
-            this.currentZimPath = newPath;
-            // Save to persistent config（保留当前启用状态）
-            saveStoredConfig(newPath, this.enabled, this.port);
+            // 清除已选文件 / 恢复默认 → 停服并回到 standby
+            if (data.clear === true || (data.zimPath !== undefined && !String(data.zimPath || '').trim())) {
+              this.currentZimPath = '';
+              this.articleCount = 0;
+              this.contentId = null;
+              saveStoredConfig('', this.port);
+              await this.stopService();
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(statusPayload()));
+              return;
+            }
 
-            // saveOnly：仅落盘，不动运行中的服务（由「保存并应用」负责生效）
+            // 仅修改端口（高级选项）
+            if (data.zimPath === undefined) {
+              saveStoredConfig(this.currentZimPath, this.port);
+              const wasRunning = !!(this.kiwixProcess || this.isOnline);
+              if (wasRunning && this.findZimFile(this.currentZimPath)) {
+                await this.restartService();
+              }
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ...statusPayload(), restarted: wasRunning }));
+              return;
+            }
+
+            const rawNewPath = String(data.zimPath || '').trim();
+            const expandedNewPath = expandTilde(rawNewPath);
+            if (!isValidZimFile(expandedNewPath)) {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(
+                JSON.stringify({
+                  success: false,
+                  error: 'FILE_NOT_FOUND',
+                  message: '请选择有效的 .zim 文件',
+                  connected: this.isOnline,
+                  status: this.deriveStatus(),
+                  zimPath: this.currentZimPath || null,
+                })
+              );
+              return;
+            }
+
+            this.currentZimPath = expandedNewPath;
+            saveStoredConfig(expandedNewPath, this.port);
+
             if (data.saveOnly) {
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify({ ...statusPayload(), savedOnly: true }));
               return;
             }
 
-            // 运行中则重启使新路径/端口生效；未运行则只保存
+            // 选择了有效 .zim 文件后立即启动/重启 kiwix-serve，使其立刻变绿
             const wasRunning = !!(this.kiwixProcess || this.isOnline);
-            if (wasRunning) {
-              await this.restartService();
-            }
+            await this.restartService();
 
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ...statusPayload(), restarted: wasRunning }));

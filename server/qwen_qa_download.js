@@ -187,6 +187,42 @@ export class QwenQaModelDownloader {
     }
   }
 
+  uninstall({ allowedRoot } = {}) {
+    if (this.state.active) {
+      return { ok: false, error: 'DOWNLOAD_IN_PROGRESS' };
+    }
+    if (allowedRoot) {
+      const absRoot = path.resolve(allowedRoot);
+      const absTarget = path.resolve(this.modelDir);
+      if (absTarget === absRoot || !absTarget.startsWith(absRoot + path.sep)) {
+        return { ok: false, error: 'INVALID_MODEL_DIR' };
+      }
+    }
+    try {
+      if (fs.existsSync(this.modelDir)) {
+        fs.rmSync(this.modelDir, { recursive: true, force: true });
+      }
+    } catch (e) {
+      return { ok: false, error: e.message || 'DELETE_FAILED' };
+    }
+    this.state = {
+      ...this.state,
+      active: false,
+      phase: 'idle',
+      error: null,
+      currentFile: '',
+      fileIndex: 0,
+      fileCount: 0,
+      totalBytes: 0,
+      downloadedBytes: 0,
+      speedBps: 0,
+      etaSeconds: null,
+      startedAt: null,
+      finishedAt: null,
+    };
+    return { ok: true };
+  }
+
   /** 拉取仓库文件清单（走 HF API，切源时按顺序尝试） */
   async listFiles() {
     let lastErr = null;

@@ -22,6 +22,11 @@ import {
   ImageUp,
 } from 'lucide-react';
 import { isImageFile, fileToDataURL } from '../utils/image';
+import {
+  SERVICE_STATE_COMPACT_DOT_CLASS,
+  formatCompactModelTooltip,
+  type ServiceState,
+} from '../utils/serviceState';
 
 interface ChatViewProps {
   sessionId?: string | null;
@@ -35,6 +40,7 @@ interface ChatViewProps {
   onStop: () => void;
   usedTokens: number;
   maxContext: number;
+  maxTokens?: number;
   enableThinking: boolean;
   setEnableThinking: (val: boolean) => void;
   /** 当前 provider：思考开关的可点性由 ThinkingToggle 按能力判定 */
@@ -43,7 +49,8 @@ interface ChatViewProps {
   availableModels: string[];
   onSelectModel: (model: string) => void;
   visionReady: boolean;
-  serviceOnline?: boolean;
+  modelServiceState?: ServiceState;
+  onOpenModelSettings?: () => void;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
   /** 正在拖拽右侧面板宽度：整列冻结（不重排、不重渲染）+ 盖遮罩并显示中部宽度 */
@@ -77,6 +84,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onStop,
   usedTokens,
   maxContext,
+  maxTokens,
   enableThinking,
   setEnableThinking,
   provider,
@@ -84,7 +92,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   availableModels,
   onSelectModel,
   visionReady,
-  serviceOnline = false,
+  modelServiceState = 'offline',
+  onOpenModelSettings,
   isSidebarOpen,
   onToggleSidebar,
   resizing = false,
@@ -412,13 +421,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
           </div>
 
-          {/* Model Service Health Indicator */}
-          <span
-            className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-              serviceOnline ? 'bg-emerald-500' : 'bg-red-400'
-            }`}
-            title={serviceOnline ? t('serviceReady') : t('serviceNotReady')}
-          />
+          {/* Model Service Health Indicator (tri-state, click jumps to Chat Model settings) */}
+          <button
+            type="button"
+            onClick={onOpenModelSettings}
+            className="flex items-center justify-center p-1 -m-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex-shrink-0"
+            title={formatCompactModelTooltip(modelServiceState, t)}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${SERVICE_STATE_COMPACT_DOT_CLASS[modelServiceState]}`}
+            />
+          </button>
         </div>
 
         {/* Center Draggable Space */}
@@ -571,6 +584,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             onStop={onStop}
             usedTokens={usedTokens}
             maxContext={maxContext}
+            maxTokens={maxTokens}
             enableThinking={enableThinking}
             setEnableThinking={setEnableThinking}
             provider={provider}

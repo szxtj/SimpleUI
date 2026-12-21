@@ -1,4 +1,5 @@
 import { URL } from 'url';
+import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { folderIndex } from './folder_index/engine.js';
@@ -231,6 +232,33 @@ class FolderIndexService {
         embedService.load(body.needVision !== false)
           .then(() => sendJson(200, { ok: true }))
           .catch((e) => sendJson(500, { error: e.message }));
+        return;
+      }
+      if (pathname === '/model/delete' && req.method === 'POST') {
+        // 先停掉正在跑的建索引任务，再卸载 worker 与磁盘模型文件
+        for (const item of folderIndex.list()) {
+          await folderIndex.stop(item.id).catch(() => {});
+        }
+        const result = await embedService.deleteModel();
+        if (!result.ok) {
+          sendJson(result.error === 'DOWNLOAD_IN_PROGRESS' ? 409 : 500, {
+            ...result,
+            status: embedService.status(),
+          });
+          return;
+        }
+        sendJson(200, { ...result, status: embedService.status() });
+        return;
+      }
+
+      if (pathname === '/open-dir' && req.method === 'POST') {
+        try {
+          fs.mkdirSync(embedService.dir, { recursive: true });
+          spawn('open', [embedService.dir], { detached: true, stdio: 'ignore' }).unref();
+          sendJson(200, { ok: true, path: embedService.dir });
+        } catch (e) {
+          sendJson(500, { ok: false, error: e.message });
+        }
         return;
       }
 

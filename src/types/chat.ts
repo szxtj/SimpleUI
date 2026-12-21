@@ -9,10 +9,11 @@ export interface TurnMetrics {
   totalTokens: number;
   cachedTokens?: number;       // KV 前缀复用的 token 数（TTF: usage.prompt_tokens_details.cached_tokens）
   reasoningTokens?: number;    // 思考通道消耗的 token 数（TTF 精确值）
-  contextUsed: number;         // Cumulative tokens used in session
-  maxContext: number;          // Max context (e.g. 16384 or 32768)
-  contextRemaining: number;    // Remaining tokens
-  contextPercent: number;      // 0 - 100
+  contextUsed: number;         // Cumulative persistent history tokens used in session
+  maxContext: number;          // Total context window (e.g. 16384 or 32768)
+  promptBudget?: number;       // Effective input budget (maxContext - reserved output)
+  contextRemaining: number;    // Remaining input budget tokens
+  contextPercent: number;      // 0 - 100 against promptBudget
 }
 
 export interface WikiCitation {
@@ -77,7 +78,7 @@ export interface ChatSession {
   enableWikiSearch?: boolean; // Conversation-level independent offline wiki toggle (default false)
 }
 
-export type ApiProvider = 'ttf' | 'mference' | 'maple' | 'qwen-qa' | 'custom' | 'deepseek' | 'local';
+export type ApiProvider = 'ttf' | 'mference' | 'maple' | 'qwen-qa' | 'deepseek' | 'local';
 
 /** 本地引擎独立设置 (兼容保留) */
 export interface LocalProviderConfig {
@@ -178,17 +179,6 @@ export interface QwenQaProviderConfig {
   systemPrompt: string;
 }
 
-/** 自定义 (Custom / OpenAI 兼容) 极简设置 */
-export interface CustomProviderConfig {
-  apiPort: number;              // 默认 11434 (Ollama)
-  apiBaseUrl?: string;          // 默认可留空，或填完整 URL 如 "http://127.0.0.1:11434"
-  modelId: string;              // 默认 "llama3"
-  maxContext: number;           // 默认 8192
-  maxTokens: number;            // 默认 4096
-  temperature: number;          // 默认 0.7
-  systemPrompt: string;
-}
-
 /** DeepSeek 官方 API 独立设置 */
 export interface DeepSeekProviderConfig {
   apiKey: string;               // DeepSeek official API key
@@ -237,17 +227,18 @@ export interface TranslateBaseStatus {
   modelId: string;
 }
 
-export interface TranslateDeepSeekStatus {
-  configured: boolean;
-  apiKeyMasked: string;
-  baseUrl: string;
+export interface TranslateDetailStatus {
+  provider: string;
+  engine: string;
+  status: string;
+  port: number | null;
+  running: boolean;
   modelId: string;
 }
 
 export interface TranslateServiceStatus {
   baseLang: 'zh' | 'en';
-  detailProvider: TranslateDetailProvider;
-  deepseek: TranslateDeepSeekStatus;
+  detail?: TranslateDetailStatus;
   quick: TranslateQuickStatus;
   base: TranslateBaseStatus | null;
   baseService: TranslateBaseStatus | null;
@@ -255,27 +246,20 @@ export interface TranslateServiceStatus {
   idleUnloadMin: number;
 }
 
-/** 服务控制面板可写的字段（其余采样参数为内置锁定值，不对外暴露） */
+/** 服务控制面板可写的字段（详解模式自动跟随当前 Chat Model，参数由翻译服务独立锁定） */
 export interface TranslateServiceConfigPatch {
   baseLang?: 'zh' | 'en';
-  detailProvider?: TranslateDetailProvider;
-  deepseek?: {
-    apiKey?: string;
-    baseUrl?: string;
-    modelId?: string;
-  };
   quickIdleUnloadMin?: number;
 }
 
 export interface AppSettings {
-  apiProvider?: ApiProvider;    // 'ttf' | 'mference' | 'custom' | 'deepseek' | 'local'
+  apiProvider?: ApiProvider;    // 'ttf' | 'mference' | 'maple' | 'qwen-qa' | 'deepseek' | 'local'
 
   // 五套独立存储的模型配置
   ttfConfig?: TtfProviderConfig;
   mferenceConfig?: MferenceProviderConfig;
   mapleConfig?: MapleProviderConfig;
   qwenQaConfig?: QwenQaProviderConfig;
-  customConfig?: CustomProviderConfig;
   localConfig?: LocalProviderConfig;
   deepseekConfig?: DeepSeekProviderConfig;
 
@@ -316,12 +300,13 @@ export interface ServerHealthInfo {
 }
 
 export interface WikiStatusInfo {
-  enabled: boolean;   // 知识库服务总开关（关闭时整个服务停服）
-  connected: boolean; // 服务已启用且 ZIM 就绪
-  /** 与模型 / 语音服务对齐的状态字段，供左下角与状态栏菜单渲染统一三态 */
-  status: 'running' | 'starting' | 'stopped';
+  enabled: boolean;   // 兼容历史字段（不再提供手动总开关，固定 true）
+  connected: boolean; // 所选 .zim 文件存在且 kiwix-serve 健康在线
+  /** 四态：standby（未选文件）| running（绿灯）| starting（黄灯）| stopped（已选但文件丢失或离线） */
+  status: 'running' | 'starting' | 'stopped' | 'standby';
   port: number;
   zimPath: string | null;
+  fileExists?: boolean;
   contentId: string | null;
   bookTitle: string;
   articleCount: number;

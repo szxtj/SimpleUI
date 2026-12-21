@@ -7,7 +7,6 @@ import {
   MferenceProviderConfig,
   MapleProviderConfig,
   QwenQaProviderConfig,
-  CustomProviderConfig,
 } from '../types/chat';
 
 const SETTINGS_KEY = 'tff_chat_settings_v1';
@@ -95,7 +94,7 @@ export const DEFAULT_QWEN_QA_CONFIG: QwenQaProviderConfig = {
   // 所以这里直接用可读名字：它只是给界面看的标签，不会影响推理。
   modelId: 'Qwen 3.5 9B',
   maxContext: 16384,
-  maxTokens: 4096,
+  maxTokens: 8192, // 与其余 4 个模型统一：恒为 maxContext 的 50%
   // 官方 README「Instruct / 非思考模式 · 通用任务」推荐值（2026-11 核实）：
   // temperature=0.7, top_p=0.8, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0
   temperature: 0.7,
@@ -107,17 +106,6 @@ export const DEFAULT_QWEN_QA_CONFIG: QwenQaProviderConfig = {
   seed: undefined,
   stopStrings: [],
   systemPrompt: '',
-};
-
-/** 自定义 (Custom / OpenAI 兼容) 极简默认独立配置 */
-export const DEFAULT_CUSTOM_CONFIG: CustomProviderConfig = {
-  apiPort: 11434, // Ollama 默认
-  apiBaseUrl: '',
-  modelId: 'llama3',
-  maxContext: 8192,
-  maxTokens: 4096,
-  temperature: 0.7,
-  systemPrompt: 'You are a helpful assistant.',
 };
 
 /** 本地引擎默认独立配置 (向后兼容保留) */
@@ -181,7 +169,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mferenceConfig: { ...DEFAULT_MFERENCE_CONFIG },
   mapleConfig: { ...DEFAULT_MAPLE_CONFIG },
   qwenQaConfig: { ...DEFAULT_QWEN_QA_CONFIG },
-  customConfig: { ...DEFAULT_CUSTOM_CONFIG },
   localConfig: { ...DEFAULT_LOCAL_CONFIG },
   deepseekConfig: { ...DEFAULT_DEEPSEEK_CONFIG },
 
@@ -228,10 +215,10 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     return { ...DEFAULT_SETTINGS };
   }
 
-  // 确定 provider
+  // 确定 provider（历史 custom/local 自动平滑回退为 ttf）
   let provider: ApiProvider = parsed?.apiProvider || 'ttf';
   if (provider === 'local') provider = 'ttf';
-  if (!['ttf', 'mference', 'maple', 'qwen-qa', 'custom', 'deepseek'].includes(provider)) {
+  if (!['ttf', 'mference', 'maple', 'qwen-qa', 'deepseek'].includes(provider)) {
     provider = 'ttf';
   }
 
@@ -424,41 +411,6 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
         : DEFAULT_QWEN_QA_CONFIG.systemPrompt,
   };
 
-  // 3. Custom 配置
-  const rawCustom = parsed?.customConfig || {};
-  const customConfig: CustomProviderConfig = {
-    ...DEFAULT_CUSTOM_CONFIG,
-    ...rawCustom,
-    apiPort:
-      rawCustom.apiPort ||
-      (provider === 'custom' && parsed.apiPort ? parsed.apiPort : DEFAULT_CUSTOM_CONFIG.apiPort),
-    apiBaseUrl:
-      rawCustom.apiBaseUrl ??
-      (provider === 'custom' ? parsed.apiBaseUrl : DEFAULT_CUSTOM_CONFIG.apiBaseUrl),
-    modelId:
-      rawCustom.modelId ||
-      (provider === 'custom' ? parsed.modelId : undefined) ||
-      DEFAULT_CUSTOM_CONFIG.modelId,
-    maxContext: Number(
-      rawCustom.maxContext ||
-        (provider === 'custom' ? parsed.maxContext : undefined) ||
-        DEFAULT_CUSTOM_CONFIG.maxContext
-    ),
-    maxTokens: Number(
-      rawCustom.maxTokens ||
-        (provider === 'custom' ? parsed.maxTokens : undefined) ||
-        DEFAULT_CUSTOM_CONFIG.maxTokens
-    ),
-    temperature:
-      rawCustom.temperature !== undefined
-        ? Number(rawCustom.temperature)
-        : DEFAULT_CUSTOM_CONFIG.temperature,
-    systemPrompt:
-      rawCustom.systemPrompt !== undefined
-        ? rawCustom.systemPrompt
-        : DEFAULT_CUSTOM_CONFIG.systemPrompt,
-  };
-
   // 4. DeepSeek 配置
   const rawDs = parsed?.deepseekConfig || {};
   const dsMaxContext = Number(
@@ -497,9 +449,9 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
       rawDs.systemPrompt !== undefined ? rawDs.systemPrompt : DEFAULT_DEEPSEEK_CONFIG.systemPrompt,
   };
 
-  // 5. 投影活跃配置到扁平字段
+  // 5. 投影活跃配置到扁平字段（本地 4 个受管引擎始终直连本机代理，apiBaseUrl 置空）
   let activePort = ttfConfig.apiPort;
-  let activeBaseUrl = ttfConfig.apiBaseUrl || '';
+  let activeBaseUrl = '';
   let activeModel = ttfConfig.modelId;
   let activeMaxContext = ttfConfig.maxContext;
   let activeMaxTokens = ttfConfig.maxTokens;
@@ -516,7 +468,7 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
 
   if (provider === 'mference') {
     activePort = mferenceConfig.apiPort;
-    activeBaseUrl = mferenceConfig.apiBaseUrl || '';
+    activeBaseUrl = '';
     activeModel = mferenceConfig.modelId;
     activeMaxContext = mferenceConfig.maxContext;
     activeMaxTokens = mferenceConfig.maxTokens;
@@ -532,7 +484,7 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     activeSystemPrompt = mferenceConfig.systemPrompt;
   } else if (provider === 'maple') {
     activePort = mapleConfig.apiPort;
-    activeBaseUrl = mapleConfig.apiBaseUrl || '';
+    activeBaseUrl = '';
     activeModel = mapleConfig.modelId;
     activeMaxContext = mapleConfig.maxContext;
     activeMaxTokens = mapleConfig.maxTokens;
@@ -549,7 +501,7 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     activeSystemPrompt = mapleConfig.systemPrompt;
   } else if (provider === 'qwen-qa') {
     activePort = qwenQaConfig.apiPort;
-    activeBaseUrl = qwenQaConfig.apiBaseUrl || '';
+    activeBaseUrl = '';
     activeModel = qwenQaConfig.modelId;
     activeMaxContext = qwenQaConfig.maxContext;
     activeMaxTokens = qwenQaConfig.maxTokens;
@@ -564,20 +516,6 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     activeSeed = qwenQaConfig.seed;
     activeStopStrings = qwenQaConfig.stopStrings || [];
     activeSystemPrompt = qwenQaConfig.systemPrompt;
-  } else if (provider === 'custom') {
-    activePort = customConfig.apiPort;
-    activeBaseUrl = customConfig.apiBaseUrl || '';
-    activeModel = customConfig.modelId;
-    activeMaxContext = customConfig.maxContext;
-    activeMaxTokens = customConfig.maxTokens;
-    activeTemp = customConfig.temperature;
-    activeTopP = 1.0;
-    activeReasoning = 'high';
-    activeSystemPrompt = customConfig.systemPrompt;
-    activeTopK = undefined;
-    activeRepPenalty = undefined;
-    activeSeed = undefined;
-    activeStopStrings = [];
   } else if (provider === 'deepseek') {
     activeBaseUrl = deepseekConfig.baseUrl;
     activeModel = deepseekConfig.modelId;
@@ -601,7 +539,6 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     mferenceConfig,
     mapleConfig,
     qwenQaConfig,
-    customConfig,
     deepseekConfig,
     localConfig: ttfConfig as any,
 
@@ -711,7 +648,7 @@ export function saveSettings(settings: AppSettings): void {
     // 这份白名单必须与 normalizeSettingsObject 里的保持一致：
     // 少一个 'maple' 就会出现「Chat Model 选了 Maple，保存后被打回 ttf，
     // 同时把 Maple 的端口/模型写进 TTF 配置」——之前那串污染就是这个原因。
-    if (!['ttf', 'mference', 'maple', 'qwen-qa', 'custom', 'deepseek'].includes(provider)) {
+    if (!['ttf', 'mference', 'maple', 'qwen-qa', 'deepseek'].includes(provider)) {
       provider = 'ttf';
     }
 
@@ -719,7 +656,6 @@ export function saveSettings(settings: AppSettings): void {
     const existing: Partial<AppSettings> = memoryCachedSettings || {};
     const existingTtf = existing.ttfConfig || existing.localConfig || {};
     const existingMference = existing.mferenceConfig || {};
-    const existingCustom = existing.customConfig || {};
     const existingDs = existing.deepseekConfig || {};
 
     const incomingKey =
@@ -758,12 +694,6 @@ export function saveSettings(settings: AppSettings): void {
       ...DEFAULT_QWEN_QA_CONFIG,
       ...existingQwen,
       ...(settings.qwenQaConfig || {}),
-    };
-
-    const customConfig: CustomProviderConfig = {
-      ...DEFAULT_CUSTOM_CONFIG,
-      ...existingCustom,
-      ...(settings.customConfig || {}),
     };
 
     const deepseekConfig: DeepSeekProviderConfig = {
@@ -816,9 +746,7 @@ export function saveSettings(settings: AppSettings): void {
       if (settings.modelId !== undefined) mapleConfig.modelId = settings.modelId;
       if (settings.maxContext !== undefined) {
         mapleConfig.maxContext = settings.maxContext;
-      }
-      if (settings.maxTokens !== undefined) {
-        mapleConfig.maxTokens = mapleConfig.maxContext ? Math.min(settings.maxTokens, mapleConfig.maxContext) : settings.maxTokens;
+        mapleConfig.maxTokens = Math.floor(settings.maxContext / 2);
       }
       if (settings.temperature !== undefined) mapleConfig.temperature = settings.temperature;
       if (settings.topP !== undefined) mapleConfig.topP = settings.topP;
@@ -835,9 +763,7 @@ export function saveSettings(settings: AppSettings): void {
       if (settings.modelId !== undefined) qwenQaConfig.modelId = settings.modelId;
       if (settings.maxContext !== undefined) {
         qwenQaConfig.maxContext = settings.maxContext;
-      }
-      if (settings.maxTokens !== undefined) {
-        qwenQaConfig.maxTokens = qwenQaConfig.maxContext ? Math.min(settings.maxTokens, qwenQaConfig.maxContext) : settings.maxTokens;
+        qwenQaConfig.maxTokens = Math.floor(settings.maxContext / 2);
       }
       if (settings.temperature !== undefined) qwenQaConfig.temperature = settings.temperature;
       if (settings.topP !== undefined) qwenQaConfig.topP = settings.topP;
@@ -848,14 +774,6 @@ export function saveSettings(settings: AppSettings): void {
       if (settings.seed !== undefined) qwenQaConfig.seed = settings.seed;
       if (Array.isArray(settings.stopStrings)) qwenQaConfig.stopStrings = settings.stopStrings;
       if (settings.systemPrompt !== undefined) qwenQaConfig.systemPrompt = settings.systemPrompt;
-    } else if (provider === 'custom') {
-      if (settings.apiPort !== undefined) customConfig.apiPort = settings.apiPort;
-      if (settings.apiBaseUrl !== undefined) customConfig.apiBaseUrl = settings.apiBaseUrl;
-      if (settings.modelId !== undefined) customConfig.modelId = settings.modelId;
-      if (settings.maxContext !== undefined) customConfig.maxContext = settings.maxContext;
-      if (settings.maxTokens !== undefined) customConfig.maxTokens = settings.maxTokens;
-      if (settings.temperature !== undefined) customConfig.temperature = settings.temperature;
-      if (settings.systemPrompt !== undefined) customConfig.systemPrompt = settings.systemPrompt;
     } else if (provider === 'deepseek') {
       if (settings.maxContext !== undefined) {
         deepseekConfig.maxContext = settings.maxContext;
@@ -878,7 +796,6 @@ export function saveSettings(settings: AppSettings): void {
       mferenceConfig,
       mapleConfig,
       qwenQaConfig,
-      customConfig,
       deepseekConfig,
       deepseekApiKey: effectiveApiKey,
       deepseekModelId: deepseekConfig.modelId,

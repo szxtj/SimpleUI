@@ -100,6 +100,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusBarController.onOpenMainWindow = { [weak self] in
             self?.mainWindowController.showAndFocus()
         }
+        statusBarController.onOpenServiceSettings = { [weak self] tabId in
+            self?.mainWindowController.openSettingsTab(tabId)
+        }
         statusBarController.onOpenSpotlight = { [weak self] in
             self?.spotlightController.show()
         }

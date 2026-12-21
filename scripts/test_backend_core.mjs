@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -149,6 +150,466 @@ await test('mac_app/src/ contains zero NSScreen.screens[0] force-indexing calls'
     const src = fs.readFileSync(path.join(swiftDir, name), 'utf8');
     assert.doesNotMatch(src, /NSScreen\.screens\[0\]/, `${name} still force-indexes NSScreen.screens[0]`);
   }
+});
+
+// 11. Unified Chat Model: DeepSeek check endpoint, activeProvider, status bar deep-links, and unified dots
+await test('unified Chat Model exposes /deepseek/check, activeProvider, and drops custom provider', () => {
+  const ttfSrc = fs.readFileSync(path.join(ROOT, 'server/ttf_service.js'), 'utf8');
+  assert.match(ttfSrc, /pathname === '\/deepseek\/check'/);
+  assert.match(ttfSrc, /activeProvider/);
+  assert.match(ttfSrc, /body\.engine === 'all'/);
+  assert.match(ttfSrc, /activeProvider is deepseek; checking cloud connectivity/);
+  const proxySrc = fs.readFileSync(path.join(ROOT, 'server/proxy.js'), 'utf8');
+  assert.match(proxySrc, /activeProvider:/);
+  const embedSrc = fs.readFileSync(path.join(ROOT, 'server/embed_service.js'), 'utf8');
+  assert.match(embedSrc, /installed === 'full' \? 'standby' : 'idle'/);
+  const sbSrc = fs.readFileSync(path.join(ROOT, 'mac_app/src/StatusBarController.swift'), 'utf8');
+  assert.match(sbSrc, /"聊天模型"/);
+  assert.match(sbSrc, /onOpenServiceSettings/);
+  for (const tabId of ['svc-model', 'svc-kb', 'svc-asr', 'svc-tts', 'svc-subtitles', 'svc-translate', 'svc-ocr', 'svc-folder-search']) {
+    assert.ok(sbSrc.includes(`"${tabId}"`), `StatusBarController missing deep-link for ${tabId}`);
+  }
+  const spSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/ServicesPanel.tsx'), 'utf8');
+  assert.doesNotMatch(spSrc, /subtitleStatus\.downloadState\?\.active \|\| subtitleStatus\.loading/);
+  const typesSrc = fs.readFileSync(path.join(ROOT, 'src/types/chat.ts'), 'utf8');
+  assert.doesNotMatch(typesSrc, /CustomProviderConfig|customConfig/);
+  const storageSrc = fs.readFileSync(path.join(ROOT, 'src/services/storage.ts'), 'utf8');
+  assert.doesNotMatch(storageSrc, /DEFAULT_CUSTOM_CONFIG|customConfig/);
+  const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
+  assert.doesNotMatch(sessionSrc, /apiProvider === 'custom'/);
+});
+
+// 12. Model uninstall safety helpers, routes, shared stop hooks, and media hardening
+await test('model uninstall helpers and routes enforce safety boundaries', async () => {
+  const { isPathInside, removeModelEntries } = await import(pathToFileURL(path.join(ROOT, 'server/download_store.js')).href);
+  const { MapleModelDownloader, MapleRuntimeInstaller } = await import(pathToFileURL(path.join(ROOT, 'server/maple_download.js')).href);
+  const { QwenQaModelDownloader } = await import(pathToFileURL(path.join(ROOT, 'server/qwen_qa_download.js')).href);
+  const { mediaService } = await import(pathToFileURL(path.join(ROOT, 'server/media_service.js')).href);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simpleui-uninstall-'));
+  try {
+    assert.strictEqual(isPathInside(tmp, path.join(tmp, 'a.bin')), true);
+    assert.strictEqual(isPathInside(tmp, tmp), false);
+    assert.strictEqual(isPathInside(tmp, path.join(tmp, '..', 'escape')), false);
+
+    // removeModelEntries deletes listed files, .part, .ready-<key>, and .incoming/<key>, leaving unrelated files
+    fs.writeFileSync(path.join(tmp, 'keep.txt'), 'ok');
+    fs.writeFileSync(path.join(tmp, 'model.bin'), 'x');
+    fs.writeFileSync(path.join(tmp, 'model.bin.part'), 'y');
+    fs.writeFileSync(path.join(tmp, '.ready-test'), '{}');
+    fs.mkdirSync(path.join(tmp, '.incoming', 'test'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.incoming', 'test', 'model.bin'), 'z');
+
+    removeModelEntries(tmp, ['model.bin', '../outside.bin'], { stagingKeys: ['test'], markKeys: ['test'] });
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'keep.txt')), true);
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'model.bin')), false);
+    assert.strictEqual(fs.existsSync(path.join(tmp, 'model.bin.part')), false);
+    assert.strictEqual(fs.existsSync(path.join(tmp, '.ready-test')), false);
+    assert.strictEqual(fs.existsSync(path.join(tmp, '.incoming')), false);
+
+    // Bundled runtime guard rejects deleting outside allowedRoot
+    const rt = new MapleRuntimeInstaller(path.join(tmp, 'outside'));
+    assert.strictEqual(rt.uninstall({ allowedRoot: path.join(tmp, 'runtimes') }).error, 'CANNOT_DELETE_BUNDLED_RUNTIME');
+
+    // Active download guard rejects uninstalling
+    const ml = new MapleModelDownloader(path.join(tmp, 'maple'));
+    ml.state.active = true;
+    assert.strictEqual(ml.uninstall().error, 'DOWNLOAD_IN_PROGRESS');
+
+    const qq = new QwenQaModelDownloader(path.join(tmp, 'qwen'));
+    qq.state.active = true;
+    assert.strictEqual(qq.uninstall({ allowedRoot: tmp }).error, 'DOWNLOAD_IN_PROGRESS');
+
+    // MediaService rejects traversal / dotfiles
+    assert.strictEqual(mediaService.extractFilename('..'), '');
+    assert.strictEqual(mediaService.extractFilename('.DS_Store'), '');
+    assert.strictEqual(mediaService.extractFilename('/api/media/abc123.png'), 'abc123.png');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Verify every backend delete route & shared hook exists
+  for (const [file, pattern] of [
+    ['server/ttf_service.js', /pathname === '\/maple\/runtime\/delete'/],
+    ['server/ttf_service.js', /pathname === '\/maple\/download\/delete'/],
+    ['server/ttf_service.js', /pathname === '\/qwen-qa\/download\/delete'/],
+    ['server/asr_service.js', /pathname === '\/models\/delete'/],
+    ['server/asr_service.js', /registerModelDeleteHook\('asr'/],
+    ['server/subtitle_service.js', /pathname === '\/api\/subtitles\/models\/delete'/],
+    ['server/translate_service.js', /pathname === '\/api\/translate\/delete'/],
+    ['server/translate_service.js', /registerModelDeleteHook\('translate'/],
+    ['server/tts_service.js', /pathname === '\/delete'/],
+    ['server/ocr_service.js', /pathname === '\/delete'/],
+    ['server/folder_index_service.js', /pathname === '\/model\/delete'/],
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    assert.match(src, pattern, `${file} missing ${pattern}`);
+  }
+  const ttfSrc = fs.readFileSync(path.join(ROOT, 'server/ttf_service.js'), 'utf8');
+  assert.match(ttfSrc, /fs\.existsSync\(path\.join\(runtimeDir, 'bin', 'python3'\)\)/);
+});
+
+// 13. Storage overview, TTS orphan GC, draft-safe media GC, and reset/maxTokens consistency
+await test('storage overview, TTS orphan GC, and reset consistency are properly wired', async () => {
+  const { measureStaleStaging, sweepStaleStaging } = await import(pathToFileURL(path.join(ROOT, 'server/download_store.js')).href);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simpleui-staging-'));
+  try {
+    const stale = path.join(tmp, '.incoming', 'old-key');
+    fs.mkdirSync(stale, { recursive: true });
+    fs.writeFileSync(path.join(stale, 'part.bin'), '12345');
+    const m = measureStaleStaging(tmp, { maxAgeMs: 0 });
+    assert.strictEqual(m.dirs, 1);
+    assert.strictEqual(m.bytes, 5);
+    assert.strictEqual(sweepStaleStaging(tmp, { maxAgeMs: 0 }), 1);
+    assert.strictEqual(fs.existsSync(stale), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  const proxySrc = fs.readFileSync(path.join(ROOT, 'server/proxy.js'), 'utf8');
+  assert.match(proxySrc, /\/api\/storage\//);
+  assert.match(proxySrc, /ttsService\.setMessageIdProvider/);
+
+  const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
+  assert.match(sessionSrc, /getAllMessageIds\(/);
+  assert.match(sessionSrc, /inlineMediaRe/);
+
+  const ttsSrc = fs.readFileSync(path.join(ROOT, 'server/tts_service.js'), 'utf8');
+  assert.match(ttsSrc, /cleanupOrphanAudio\(/);
+  assert.match(ttsSrc, /pathname === '\/audio\/gc'/);
+
+  const mediaCleanupSrc = fs.readFileSync(path.join(ROOT, 'src/services/mediaCleanup.ts'), 'utf8');
+  assert.doesNotMatch(mediaCleanupSrc, /deleteUnreferencedMedia/);
+  assert.match(mediaCleanupSrc, /DEFAULT_MEDIA_GC_GRACE_SECONDS = 300/);
+
+  const trSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/TranslateServiceCard.tsx'), 'utf8');
+  const resetBlock = trSrc.slice(trSrc.indexOf('const handleReset ='), trSrc.indexOf('const handleDownload ='));
+  assert.doesNotMatch(resetBlock, /onSave\?/);
+
+  const storageSrc = fs.readFileSync(path.join(ROOT, 'src/services/storage.ts'), 'utf8');
+  assert.match(storageSrc, /DEFAULT_QWEN_QA_CONFIG[\s\S]*?maxTokens:\s*8192/);
+  assert.match(storageSrc, /mapleConfig\.maxTokens = Math\.floor\(settings\.maxContext \/ 2\)/);
+  assert.match(storageSrc, /qwenQaConfig\.maxTokens = Math\.floor\(settings\.maxContext \/ 2\)/);
+});
+
+// 14. Settings modal fixed header, centralized accents, and Translate Detail Mode following Chat Model
+await test('settings modal fixes close button overlap, centralizes accents, and Translate follows Chat Model', () => {
+  const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/UnifiedSettingsModal.tsx'), 'utf8');
+  assert.doesNotMatch(modalSrc, /absolute top-4 right-4/);
+  assert.match(modalSrc, /APP_NAV_ITEMS/);
+  assert.match(modalSrc, /SERVICE_NAV_ITEMS/);
+
+  const sharedSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/shared.tsx'), 'utf8');
+  for (const sym of ['SERVICE_ACCENTS', 'ServiceCard', 'ServiceCardHeader', 'ServiceAssetRow', 'ServicePrimaryButton', 'ServiceFooterBar', 'ServiceAdvancedDrawer']) {
+    assert.ok(sharedSrc.includes(`export const ${sym}`), `shared.tsx missing ${sym}`);
+  }
+  assert.doesNotMatch(sharedSrc.slice(sharedSrc.indexOf('export const IdleTimeoutSelector')), /focus:border-violet-500/);
+
+  const translateJs = fs.readFileSync(path.join(ROOT, 'server/translate_service.js'), 'utf8');
+  assert.match(translateJs, /resolveDetailTarget\(/);
+  assert.match(translateJs, /DETAIL_DEEPSEEK_PARAMS/);
+  assert.match(translateJs, /DETAIL_BASE_PARAMS/);
+  assert.match(translateJs, /readSharedDeepSeek\(/);
+  assert.doesNotMatch(translateJs, /detailProvider/);
+
+  const translateCard = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/TranslateServiceCard.tsx'), 'utf8');
+  assert.doesNotMatch(translateCard, /detailProvider|clearOverride/);
+
+  const folderJs = fs.readFileSync(path.join(ROOT, 'server/folder_index_service.js'), 'utf8');
+  assert.match(folderJs, /pathname === '\/open-dir'/);
+
+  const kbSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/KbServiceCard.tsx'), 'utf8');
+  assert.doesNotMatch(kbSrc, /handleKbPathSave/);
+
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src/i18n/translations.ts'), 'utf8');
+  assert.match(i18nSrc, /folderSearchWindowTitle: 'Folder Search'/);
+  assert.match(i18nSrc, /wikiKnowledgeBase: 'Knowledge Base'/);
+});
+
+// 15. Shared model_protocol.js handles all 5 Chat Model wireModel + thinking fields consistently
+await test('model_protocol.js resolves wire models and thinking protocol across all 5 Chat Models', async () => {
+  const { resolveWireModel, applyThinkingProtocol, stripThinkTags } = await import(
+    pathToFileURL(path.join(ROOT, 'server/model_protocol.js')).href
+  );
+  const fakeTtf = { qwenQaDirs: () => ({ modelDir: '/abs/path/models/qwen35-9b-mlx' }) };
+
+  // Wire model mapping
+  assert.strictEqual(resolveWireModel('qwen-qa', 'Qwen3.5-9B-MLX-4bit', fakeTtf), '/abs/path/models/qwen35-9b-mlx');
+  assert.strictEqual(resolveWireModel('maple-mlx', 'anything', fakeTtf), 'default_model');
+  assert.strictEqual(resolveWireModel('maple', 'anything', fakeTtf), 'default_model');
+  assert.strictEqual(resolveWireModel('turbo-fieldfare', '', fakeTtf), 'gemma-4-26b-a4b-it');
+  assert.strictEqual(resolveWireModel('mference', '', fakeTtf), 'qwen3.6-35b-a3b');
+  assert.strictEqual(resolveWireModel('deepseek', 'deepseek-v4-pro', fakeTtf), 'deepseek-v4-pro');
+
+  // Thinking disabled protocol (Translate Detail Mode)
+  const qwenOff = applyThinkingProtocol({}, 'qwen-qa', { enabled: false });
+  assert.deepStrictEqual(qwenOff, { enable_thinking: false });
+
+  const mapleOff = applyThinkingProtocol({}, 'maple-mlx', { enabled: false });
+  assert.deepStrictEqual(mapleOff, {});
+
+  const ttfOff = applyThinkingProtocol({}, 'turbo-fieldfare', { enabled: false });
+  assert.deepStrictEqual(ttfOff, { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' });
+
+  const dsOff = applyThinkingProtocol({}, 'deepseek', { enabled: false });
+  assert.deepStrictEqual(dsOff, { thinking: { type: 'disabled' } });
+
+  // Thinking enabled protocol (Chat Mode)
+  assert.deepStrictEqual(
+    applyThinkingProtocol({}, 'mference', { enabled: true, reasoningEffort: 'high' }),
+    { chat_template_kwargs: { enable_thinking: true }, reasoning_effort: 'xhigh' }
+  );
+  assert.deepStrictEqual(
+    applyThinkingProtocol({}, 'deepseek', { enabled: true, reasoningEffort: 'max' }),
+    { thinking: { type: 'enabled' }, reasoning_effort: 'max' }
+  );
+
+  // stripThinkTags handles closed and unclosed <think>
+  assert.strictEqual(stripThinkTags('<think>hmm</think>你好'), '你好');
+  assert.strictEqual(stripThinkTags('<think>truncated without close'), '');
+
+  // Both session_service and translate_service import the shared protocol layer
+  const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
+  const translateSrc = fs.readFileSync(path.join(ROOT, 'server/translate_service.js'), 'utf8');
+  assert.match(sessionSrc, /from '\.\/model_protocol\.js'/);
+  assert.match(translateSrc, /from '\.\/model_protocol\.js'/);
+  assert.match(translateSrc, /resolveWireModel\(/);
+  assert.match(translateSrc, /applyThinkingProtocol\(/);
+});
+
+// 16. Shared context_budget.js: isolated calibration, vision-aware image tokens, RAG truncation, and RAG planner fix
+await test('context_budget.js enforces isolated calibration, vision-aware image tokens, and overflow guards', async () => {
+  const {
+    CALIBRATION_PROVIDERS,
+    createDefaultCalibrationFactors,
+    computePromptBudget,
+    updateCalibrationFactor,
+    applyCalibration,
+    estimateTextTokens,
+    estimateImageTokens,
+    estimateHistoryTokens,
+    selectActiveContextMessages,
+    truncateTextToTokenBudget,
+  } = await import(pathToFileURL(path.join(ROOT, 'server/context_budget.js')).href);
+
+  // 5 isolated providers, no legacy local/custom
+  assert.deepStrictEqual(CALIBRATION_PROVIDERS, ['ttf', 'mference', 'maple', 'qwen-qa', 'deepseek']);
+  const factors = createDefaultCalibrationFactors();
+  assert.strictEqual('local' in factors, false);
+  assert.strictEqual('custom' in factors, false);
+
+  // EMA calibration smoothing & clamping
+  assert.strictEqual(updateCalibrationFactor(1.0, 200, 100), 1.5);
+  assert.strictEqual(updateCalibrationFactor(1.5, 200, 100), 1.65);
+  assert.strictEqual(updateCalibrationFactor(1.0, 99999, 10), 1.75); // clamped at 2.5 then alpha=0.5
+  assert.strictEqual(applyCalibration(100, 'qwen-qa', { ttf: 2.0 }), 100); // zero cross-provider bleed
+
+  // Prompt budget math (16K window, 8K reserved => 8K input budget)
+  const b16 = computePromptBudget(16384, 8192);
+  assert.strictEqual(b16.availablePromptBudget, 8192);
+  assert.strictEqual(b16.reservedOutputTokens, 8192);
+  assert.strictEqual(b16.triggerThreshold, Math.floor(8192 * 0.85));
+  assert.strictEqual(b16.targetThreshold, Math.floor(8192 * 0.7));
+
+  // Vision-aware image tokens: 0 on maple/mference, >0 on ttf/qwen-qa/deepseek
+  assert.strictEqual(estimateImageTokens(3, 'maple'), 0);
+  assert.strictEqual(estimateImageTokens(3, 'mference'), 0);
+  assert.strictEqual(estimateImageTokens(2, 'ttf'), 1152);
+  assert.strictEqual(estimateImageTokens(2, 'qwen-qa'), 1152);
+  assert.strictEqual(estimateImageTokens(1, 'deepseek'), 1400);
+
+  // qwen-qa uses Qwen BPE (lower than Gemma/ttf for Chinese)
+  const zhSample = '这是一个用来测试不同模型中文分词器压缩率差异的长文本示例。'.repeat(10);
+  assert.ok(estimateTextTokens(zhSample, 'qwen-qa') < estimateTextTokens(zhSample, 'ttf'));
+
+  // Reasoning content never leaks into history tokens
+  const withReasoning = estimateHistoryTokens([
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'ok', reasoningContent: 'long thought '.repeat(200) },
+  ], '', 'ttf');
+  const withoutReasoning = estimateHistoryTokens([
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'ok' },
+  ], '', 'ttf');
+  assert.strictEqual(withReasoning, withoutReasoning);
+
+  // Sliding window always keeps latest message and prunes oldest pairs
+  const msgs = [
+    { role: 'user', content: 'a'.repeat(4000) },
+    { role: 'assistant', content: 'b'.repeat(4000) },
+    { role: 'user', content: 'c'.repeat(4000) },
+    { role: 'assistant', content: 'd'.repeat(4000) },
+    { role: 'user', content: 'latest question' },
+  ];
+  const kept = selectActiveContextMessages(msgs, { maxContext: 4096, maxTokens: 2048, provider: 'ttf' });
+  assert.ok(kept.length >= 1);
+  assert.strictEqual(kept[kept.length - 1].content, 'latest question');
+  assert.ok(kept.length < msgs.length);
+
+  // Truncation keeps text within token budget
+  const longRag = Array.from({ length: 100 }, (_, i) => `第 ${i} 行百科内容用于测试截断逻辑`).join('\n');
+  const clipped = truncateTextToTokenBudget(longRag, 120, 'qwen-qa');
+  assert.ok(clipped.length > 0);
+  assert.ok(estimateTextTokens(clipped, 'qwen-qa') <= 120);
+
+  // Verify session_service wires clean calibration, RAG planner resolveWireModel, and ContextRing uses computePromptBudget
+  const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
+  assert.match(sessionSrc, /isCleanCalibrationTurn/);
+  assert.match(sessionSrc, /resolveWireModel\(settings\.apiProvider, settings\.modelId, ttfService\)/);
+  assert.match(sessionSrc, /truncateTextToTokenBudget\(/);
+  assert.doesNotMatch(sessionSrc, /model: settings\.model\b/);
+
+  const ringSrc = fs.readFileSync(path.join(ROOT, 'src/components/ContextRing.tsx'), 'utf8');
+  assert.match(ringSrc, /computePromptBudget\(/);
+});
+
+await test('17. Unified IdleUnloadController, SingleflightRunner, and Chat Model standby (1B/2A/3A/4A)', async () => {
+  const { IdleUnloadController, SingleflightRunner } = await import(
+    pathToFileURL(path.join(ROOT, 'server/idle_lifecycle.js')).href
+  );
+
+  // IdleUnloadController: timeout 0 never schedules
+  let fired = 0;
+  const zeroCtrl = new IdleUnloadController({
+    name: 'TestZero',
+    getTimeoutMin: () => 0,
+    isRunning: () => true,
+    onIdle: () => { fired += 1; },
+  });
+  zeroCtrl.touch();
+  assert.strictEqual(zeroCtrl.timer, null);
+  assert.strictEqual(fired, 0);
+
+  // IdleUnloadController: beginRequest cancels timer; endRequest re-arms
+  let running = true;
+  let extInFlight = 0;
+  let idleCount = 0;
+  const ctrl = new IdleUnloadController({
+    name: 'TestActive',
+    getTimeoutMin: () => 0.001, // ~60ms
+    isRunning: () => running,
+    getExternalInFlight: () => extInFlight,
+    onIdle: () => { idleCount += 1; },
+  });
+  ctrl.beginRequest();
+  assert.strictEqual(ctrl.timer, null);
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(idleCount, 0);
+
+  // External in-flight blocks idle fire even when timer elapses
+  extInFlight = 1;
+  ctrl.endRequest();
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(idleCount, 0);
+
+  // Releasing external in-flight lets timer fire
+  extInFlight = 0;
+  ctrl.touch();
+  await new Promise((r) => setTimeout(r, 110));
+  assert.strictEqual(idleCount, 1);
+
+  // Cancel prevents firing
+  ctrl.touch();
+  ctrl.cancel();
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(idleCount, 1);
+
+  // SingleflightRunner deduplicates concurrent calls for the same key
+  const sf = new SingleflightRunner();
+  let calls = 0;
+  const [r1, r2, r3] = await Promise.all([
+    sf.run('maple-mlx', async () => { calls += 1; await new Promise((r) => setTimeout(r, 30)); return 'ok'; }),
+    sf.run('maple-mlx', async () => { calls += 1; return 'dup'; }),
+    sf.run('maple-mlx', async () => { calls += 1; return 'dup2'; }),
+  ]);
+  assert.strictEqual(calls, 1);
+  assert.deepStrictEqual([r1, r2, r3], ['ok', 'ok', 'ok']);
+
+  // Verify managed on-demand engine set & ttf_service standby contract
+  const ttfSrc = fs.readFileSync(path.join(ROOT, 'server/ttf_service.js'), 'utf8');
+  assert.match(ttfSrc, /MANAGED_ON_DEMAND_ENGINES = new Set\(\['maple-mlx', 'qwen-qa'\]\)/);
+  assert.match(ttfSrc, /idleUnloadMin:\s*30/);
+  assert.doesNotMatch(ttfSrc, /checkIdleAutoReset\(/);
+  assert.match(ttfSrc, /async ensureRunning\(engine\)/);
+  assert.match(ttfSrc, /ttfStatus = 'standby'/);
+  assert.match(ttfSrc, /mferenceStatus = 'standby'/);
+  assert.match(ttfSrc, /mapleStatus = 'standby'/);
+  assert.match(ttfSrc, /qwenQaStatus = 'standby'/);
+  assert.match(ttfSrc, /本地模型启动不自动加载/);
+
+  // Verify all 5 idle-managed services share IdleUnloadController
+  for (const rel of [
+    'server/embed_service.js',
+    'server/asr_service.js',
+    'server/ocr_service.js',
+    'server/translate_service.js',
+    'server/ttf_service.js',
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.match(src, /new IdleUnloadController\(/, `${rel} should use IdleUnloadController`);
+  }
+
+  // Verify embed_service kept its 3-minute default (4A)
+  const embedSrc = fs.readFileSync(path.join(ROOT, 'server/embed_service.js'), 'utf8');
+  assert.match(embedSrc, /IDLE_UNLOAD_MIN\s*=\s*3/);
+
+  // Verify session_service and translate_service wake & protect local Chat Model requests
+  const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
+  assert.match(sessionSrc, /ttfService\.ensureRunning\(localEngine\)/);
+  assert.match(sessionSrc, /ttfService\.beginRequest\(localEngine\)/);
+  assert.match(sessionSrc, /ttfService\.endRequest\(localEngine\)/);
+
+  const translateSrc = fs.readFileSync(path.join(ROOT, 'server/translate_service.js'), 'utf8');
+  assert.match(translateSrc, /ttfService\.ensureRunning\(engine\)/);
+  assert.match(translateSrc, /ttfService\.beginRequest\(engine\)/);
+  assert.match(translateSrc, /ttfService\.endRequest\(engine\)/);
+  assert.doesNotMatch(translateSrc, /reapIdle\(/);
+
+  // Verify frontend switch/reset/drawer wiring (1B/3A)
+  const cardSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/ModelServiceCard.tsx'), 'utf8');
+  assert.match(cardSrc, /isManagedOnDemand = targetEngine === 'maple-mlx' \|\| targetEngine === 'qwen-qa'/);
+  assert.match(cardSrc, /chatModelSwitchedStandby/);
+  assert.match(cardSrc, /maplePort: DEFAULT_PORTS\.maple, idleUnloadMin: 30/);
+  assert.match(cardSrc, /qwenQaPort: DEFAULT_PORTS\['qwen-qa'\], idleUnloadMin: 30/);
+
+  const drawerSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/ChatModelAdvancedDrawer.tsx'), 'utf8');
+  assert.match(drawerSrc, /IdleTimeoutSelector/);
+  assert.match(drawerSrc, /viewingProvider === 'maple' \|\| viewingProvider === 'qwen-qa'/);
+});
+
+await test('18. Knowledge Base file-only selection, standby/offline/online lifecycle, and UI visibility', async () => {
+  const wikiSrc = fs.readFileSync(path.join(ROOT, 'server/wiki_service.js'), 'utf8');
+  assert.doesNotMatch(wikiSrc, /\/Volumes\/JustinSSD/);
+  assert.match(wikiSrc, /deriveStatus\(\)/);
+  assert.match(wikiSrc, /if \(!selected\) return 'standby';/);
+  assert.match(wikiSrc, /if \(!isValidZimFile\(selected\)\) return 'stopped';/);
+  assert.match(wikiSrc, /data\.clear === true/);
+  assert.doesNotMatch(wikiSrc, /if \(!this\.enabled\)/);
+
+  const proxySrc = fs.readFileSync(path.join(ROOT, 'server/proxy.js'), 'utf8');
+  assert.match(proxySrc, /wikiService\.deriveStatus\(\)/);
+
+  const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
+  assert.doesNotMatch(sessionSrc, /wikiService\.enabled/);
+
+  const kbCardSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/KbServiceCard.tsx'), 'utf8');
+  assert.doesNotMatch(kbCardSrc, /role="switch"/);
+  assert.doesNotMatch(kbCardSrc, /handleToggleWikiService/);
+  assert.doesNotMatch(kbCardSrc, /kbPathPlaceholder/);
+  assert.match(kbCardSrc, /allowedExtensions: \['zim'\]/);
+  assert.match(kbCardSrc, /clear: true/);
+
+  const chatInputSrc = fs.readFileSync(path.join(ROOT, 'src/components/ChatInput.tsx'), 'utf8');
+  assert.match(chatInputSrc, /\{wikiBtn\.visible && \(/);
+
+  const spotlightSrc = fs.readFileSync(path.join(ROOT, 'src/components/SpotlightView.tsx'), 'utf8');
+  assert.doesNotMatch(spotlightSrc, /isDeepSeek \? false : enableWikiSearch/);
+  assert.match(spotlightSrc, /if \(!wikiBtn\.visible\) return null;/);
+  assert.match(spotlightSrc, /\{wikiSearchButton\}/);
+
+  const servicesPanelSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/ServicesPanel.tsx'), 'utf8');
+  assert.match(servicesPanelSrc, /pollTimerRef\.current = setInterval\(\(\) => \{\s*WikiAPI\.getStatus\(\)/);
 });
 
 console.log(`\n🎉 All ${passed} backend core regression tests passed!`);

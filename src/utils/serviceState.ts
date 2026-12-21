@@ -92,30 +92,30 @@ export function formatServiceStateText(
   return normalized ? `${t('statusReady')} : ${normalized}` : t('statusReady');
 }
 
-/** 知识库按钮统一状态：大窗口 / 小窗口 / 相关入口共用同一条规则 */
+/** 知识库按钮统一状态：大窗口 / 小窗口共用同一条规则（只控制显示与隐藏，不再置灰） */
 export interface WikiButtonState {
+  visible: boolean;
   disabled: boolean;
   tooltipKey: TranslationKeys;
 }
 
 /**
- * 知识库按钮状态的唯一判定入口（与 deriveServiceState 同一思路）：
- * - 按钮始终渲染，不再随供应商隐藏；
- * - 仅「服务总开关关闭」或「ZIM 未就绪」两种情况置灰；
+ * 知识库按钮状态的唯一判定入口：
+ * - 仅在知识库就绪（绿灯在线）时显示；未选择文件或文件丢失时完全隐藏；
  * - DeepSeek 与本地模型同样可用（RAG 检索规划由当前 chat model 担任）。
  */
 export function resolveWikiButtonState(opts: {
-  wikiEnabled: boolean;
+  wikiEnabled?: boolean;
   connected: boolean;
   active: boolean;
 }): WikiButtonState {
-  const disabled = !opts.wikiEnabled || !opts.connected;
-  const tooltipKey: TranslationKeys = disabled
+  const visible = Boolean(opts.connected);
+  const tooltipKey: TranslationKeys = !visible
     ? 'wikiDisconnectedTooltip'
     : opts.active
     ? 'wikiSearchOnTooltip'
     : 'wikiSearchOffTooltip';
-  return { disabled, tooltipKey };
+  return { visible, disabled: !visible, tooltipKey };
 }
 
 /** 设置卡片用的圆点样式（比左下角略大、光晕更亮，沿用卡片原有视觉） */
@@ -125,6 +125,21 @@ export const SERVICE_STATE_CARD_DOT_CLASS: Record<ServiceState, string> = {
   starting: 'bg-amber-500 animate-pulse',
   standby: 'bg-sky-500 shadow-[0_0_6px_rgba(14,165,233,0.7)]',
 };
+
+/** 顶栏 / 小窗口紧凑圆点样式（统一三态色号，消灭 bg-red-400 与缺少黄灯的问题） */
+export const SERVICE_STATE_COMPACT_DOT_CLASS: Record<ServiceState, string> = {
+  online: 'bg-emerald-500',
+  offline: 'bg-red-500',
+  starting: 'bg-amber-500 animate-pulse',
+  standby: 'bg-sky-500',
+};
+
+/** 主界面与小窗口顶栏聊天模型圆点的简洁提示文案 */
+export function formatCompactModelTooltip(state: ServiceState, t: Translate): string {
+  if (state === 'online') return t('serviceReady');
+  if (state === 'starting') return t('statusStarting');
+  return t('serviceNotReady');
+}
 
 /** 设置卡片用的状态文字样式（沿用卡片原有的文字配色） */
 export const SERVICE_STATE_CARD_TEXT_CLASS: Record<ServiceState, string> = {

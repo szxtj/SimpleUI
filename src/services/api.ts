@@ -289,12 +289,13 @@ export class WikiAPI {
   }
 
   /**
-   * 知识库配置保存（ZIM 路径 / 端口）：
-   *  - saveOnly: 仅落盘，不动运行中的服务（「保存路径」按钮）
-   *  - restartIfRunning: 落盘后若服务在运行则重启使其生效（「保存并应用」按钮）
+   * 知识库配置保存（仅 .zim 文件选择 / 清除 / 端口）：
+   *  - clear: true          → 清除已选文件并回到 standby
+   *  - zimPath (non-empty)  → 校验并立即拉起/重启 kiwix-serve
+   *  - port                 → 修改监听端口，运行中自动热重启
    */
   static async saveConfig(
-    partial: { zimPath?: string; port?: number },
+    partial: { zimPath?: string; port?: number; clear?: boolean },
     opts: { saveOnly?: boolean; restartIfRunning?: boolean } = {}
   ): Promise<WikiStatusInfo & { success?: boolean; savedOnly?: boolean; restarted?: boolean; error?: string }> {
     const data = await postJson<
@@ -331,6 +332,7 @@ export interface MapleAssets {
   runtime: {
     ready: boolean;
     dir: string;
+    deletable?: boolean;
     presentBytes: number;
     totalBytes: number;
     installState: AssetTaskState;
@@ -375,14 +377,24 @@ export interface SingleEngineStatus {
   assets?: MapleAssets | QwenQaAssets;
 }
 
+export type ActiveChatProvider = 'ttf' | 'mference' | 'maple' | 'qwen-qa' | 'deepseek';
+
+export interface DeepSeekServiceStatus {
+  status: 'running' | 'stopped';
+  detail: 'ok' | 'missing_key' | 'auth_error' | 'offline';
+  configured: boolean;
+  checkedAt: number | null;
+}
+
 /** 模型服务聚合状态：与后端 ttf_service.js getStatus 对应 */
 export interface ModelServiceStatus {
+  activeProvider?: ActiveChatProvider;
   activeEngine?: ModelEngine;
   enabled: boolean;
   engine: ModelEngine;
   status: 'running' | 'loading' | 'stopped' | 'starting' | 'stopping' | 'restart';
   pid: number | null;
-  port: number;
+  port: number | null;
   projectDir: string;
   modelPath: string;
   /** 本体项目主页：安装交给用户按项目文档完成 */
@@ -391,13 +403,15 @@ export interface ModelServiceStatus {
   lastActionAt?: number;
   lastActionLog?: string;
   config?: ModelServiceConfig;
-  /** 独立的双引擎状态块 */
+  /** 独立五模型源状态（本地四引擎 + 云端 DeepSeek 同级） */
   ttf: SingleEngineStatus;
   mference: SingleEngineStatus;
   /** Maple MLX（运行时 + 权重按需下载） */
   maple?: SingleEngineStatus;
   /** Qwen 3.5 9B 问答引擎（运行时复用 Maple，只有权重按需下载） */
   qwenQa?: SingleEngineStatus;
+  /** 云端 DeepSeek API 连通状态 */
+  deepseek?: DeepSeekServiceStatus;
 }
 
 /** 模型服务运行配置：与后端 model_config.json 对应 */
@@ -445,7 +459,10 @@ export interface ModelServiceConfig {
   qwenQaPromptCacheSize?: number;
   qwenQaThinking?: boolean;
 
-  // 极低负载闲置保护
+  // 闲置自动卸载时长（分钟，仅对 maple-mlx / qwen-qa 托管按需引擎生效，0 = 不自动释放）
+  idleUnloadMin?: number;
+
+  // 兼容历史字段（旧「自动重启」逻辑已移除）
   idleAutoResetMinutes: number;
 }
 
@@ -473,7 +490,7 @@ export class ModelServiceAPI {
 
   static control(
     action: 'start' | 'stop' | 'restart',
-    engine?: ModelEngine
+    engine?: ModelEngine | 'all'
   ): Promise<{ accepted: boolean; status?: string; reason?: string }> {
     return postJson(`/api/model/${action}`, { accepted: false }, `ModelService ${action}`, { engine });
   }
@@ -501,12 +518,20 @@ export class ModelServiceAPI {
     return postJson('/api/model/maple/runtime/cancel', null, 'ModelService maple action');
   }
 
+  static deleteMapleRuntime(): Promise<(MapleAssets & { ok?: boolean; error?: string }) | null> {
+    return postJson('/api/model/maple/runtime/delete', null, 'ModelService deleteMapleRuntime', undefined, true);
+  }
+
   static downloadMapleModel(): Promise<MapleAssets | null> {
     return postJson('/api/model/maple/download/start', null, 'ModelService maple action');
   }
 
   static cancelMapleModel(): Promise<MapleAssets | null> {
     return postJson('/api/model/maple/download/cancel', null, 'ModelService maple action');
+  }
+
+  static deleteMapleModel(): Promise<(MapleAssets & { ok?: boolean; error?: string }) | null> {
+    return postJson('/api/model/maple/download/delete', null, 'ModelService deleteMapleModel', undefined, true);
   }
 
   // ------------------- Qwen 3.5 9B（问答引擎）托管资源 -------------------
@@ -521,6 +546,28 @@ export class ModelServiceAPI {
 
   static cancelQwenQaModel(): Promise<QwenQaAssets | null> {
     return postJson('/api/model/qwen-qa/download/cancel', null, 'ModelService qwen-qa action');
+  }
+
+  static deleteQwenQaModel(): Promise<(QwenQaAssets & { ok?: boolean; error?: string }) | null> {
+    return postJson('/api/model/qwen-qa/download/delete', null, 'ModelService deleteQwenQaModel', undefined, true);
+  }
+
+  /** 主动探测云端 DeepSeek API 连通性（并刷新服务端缓存） */
+  static checkDeepSeek(override?: {
+    apiKey?: string;
+    baseUrl?: string;
+  }): Promise<{
+    ok: boolean;
+    status: 'ok' | 'missing_key' | 'auth_error' | 'offline';
+    checkedAt?: number;
+    statusObj?: ModelServiceStatus;
+  }> {
+    return postJson(
+      '/api/model/deepseek/check',
+      { ok: false, status: 'offline' },
+      'ModelService checkDeepSeek',
+      override || {}
+    );
   }
 }
 
@@ -583,6 +630,12 @@ export class ASRServiceAPI {
     return postJson(`/api/asr/models/cancel-download${qs}`, { ok: false }, 'ASRService cancelDownload');
   }
 
+  static deleteModel(
+    engine?: 'qwen3' | 'r2t2'
+  ): Promise<{ ok: boolean; error?: string }> {
+    return postJson('/api/asr/models/delete', { ok: false }, 'ASRService deleteModel', { engine }, true);
+  }
+
   static openModelsDir(): Promise<{ ok: boolean; path?: string }> {
     return postJson('/api/asr/open-dir', { ok: false }, 'ASRService openModelsDir');
   }
@@ -608,6 +661,10 @@ export class TranslateServiceAPI {
 
   static cancelDownload(): Promise<{ ok: boolean; downloadState?: SubtitleDownloadState }> {
     return postJson('/api/translate/download/cancel', { ok: false }, 'TranslateService cancelDownload');
+  }
+
+  static deleteModel(): Promise<{ ok: boolean; error?: string }> {
+    return postJson('/api/translate/delete', { ok: false }, 'TranslateService deleteModel', undefined, true);
   }
 
   static openModelsDir(): Promise<{ ok: boolean; path?: string }> {
@@ -641,6 +698,12 @@ export class SubtitleServiceAPI {
     return postJson('/api/subtitles/download/cancel', { ok: false }, 'SubtitleService cancelDownload');
   }
 
+  static deleteModel(
+    model: 'all' | 'asr' | 'translate' | 'segment'
+  ): Promise<{ ok: boolean; error?: string }> {
+    return postJson('/api/subtitles/models/delete', { ok: false }, 'SubtitleService deleteModel', { model }, true);
+  }
+
   static openModelsDir(): Promise<{ ok: boolean; path?: string }> {
     return postJson('/api/subtitles/open-dir', { ok: false }, 'SubtitleService openModelsDir');
   }
@@ -660,6 +723,10 @@ export class TtsServiceAPI {
 
   static cancelDownload(): Promise<{ ok: boolean; downloadState?: TtsDownloadState }> {
     return postJson('/api/tts/download/cancel', { ok: false }, 'TtsService cancelDownload');
+  }
+
+  static deleteModel(): Promise<{ ok: boolean; error?: string }> {
+    return postJson('/api/tts/delete', { ok: false }, 'TtsService deleteModel', undefined, true);
   }
 
   static openModelsDir(): Promise<{ ok: boolean; path?: string }> {
@@ -685,6 +752,10 @@ export class OcrServiceAPI {
 
   static cancelDownload(): Promise<{ ok: boolean; downloadState?: OcrDownloadState }> {
     return postJson('/api/ocr/download/cancel', { ok: false }, 'OcrService cancelDownload');
+  }
+
+  static deleteModel(): Promise<{ ok: boolean; error?: string }> {
+    return postJson('/api/ocr/delete', { ok: false }, 'OcrService deleteModel', undefined, true);
   }
 
   static openModelsDir(): Promise<{ ok: boolean; path?: string }> {
@@ -765,5 +836,35 @@ export class FolderSearchServiceAPI {
     } catch {
       return false;
     }
+  }
+  static async deleteModel(): Promise<{ ok: boolean; error?: string }> {
+    return postJson('/api/folder_index/model/delete', { ok: false }, 'FolderSearchService deleteModel', undefined, true);
+  }
+
+  static openModelsDir(): Promise<{ ok: boolean; path?: string }> {
+    return postJson('/api/folder_index/open-dir', { ok: false }, 'FolderSearchService openModelsDir');
+  }
+}
+
+export interface AggregatedServiceEntry {
+  state: 'online' | 'offline' | 'starting' | 'standby';
+  port: string | null;
+}
+
+export interface AggregatedServicesStatus {
+  wiki: AggregatedServiceEntry & { enabled: boolean };
+  model: AggregatedServiceEntry & { activeEngine: string; activeProvider: string };
+  asr: AggregatedServiceEntry;
+  tts: AggregatedServiceEntry;
+  subtitles: AggregatedServiceEntry;
+  translate: AggregatedServiceEntry;
+  ocr: AggregatedServiceEntry;
+  folderSearch: AggregatedServiceEntry;
+}
+
+/** 聚合服务状态（与 macOS 状态栏菜单及设置侧栏 100% 同源） */
+export class ServicesAPI {
+  static getAggregatedStatus(): Promise<AggregatedServicesStatus | null> {
+    return fetchJson('/api/services/status', null, 'ServicesAPI getAggregatedStatus');
   }
 }

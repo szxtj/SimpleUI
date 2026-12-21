@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Server, FolderOpen, ExternalLink, ChevronDown } from 'lucide-react';
+import {
+  Server,
+  Check,
+  FolderOpen,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
+  PlugZap,
+} from 'lucide-react';
 import {
   ModelServiceAPI,
   ModelServiceStatus,
@@ -7,91 +16,104 @@ import {
   ModelEngine,
   MapleAssets,
   QwenQaAssets,
+  ActiveChatProvider,
 } from '../../../services/api';
+import type {
+  AppSettings,
+  TtfProviderConfig,
+  MferenceProviderConfig,
+  MapleProviderConfig,
+  QwenQaProviderConfig,
+  DeepSeekProviderConfig,
+} from '../../../types/chat';
+import {
+  DEFAULT_TTF_CONFIG,
+  DEFAULT_MFERENCE_CONFIG,
+  DEFAULT_MAPLE_CONFIG,
+  DEFAULT_QWEN_QA_CONFIG,
+  DEFAULT_DEEPSEEK_CONFIG,
+} from '../../../services/storage';
 import type { TranslationKeys } from '../../../i18n';
 import {
   SERVICE_STATE_CARD_DOT_CLASS,
-  SERVICE_STATE_CARD_TEXT_CLASS,
   deriveServiceState,
   formatServiceStateText,
 } from '../../../utils/serviceState';
-import { CardResetButton, SharedAssetRow, MapleAssetRow, type TranslateFn } from './shared';
+import {
+  ServiceCard,
+  ServiceCardHeader,
+  ServicePrimaryButton,
+  ServiceFooterBar,
+  SharedAssetRow,
+  MapleAssetRow,
+  type TranslateFn,
+} from './shared';
+import { ChatModelAdvancedDrawer } from './ChatModelAdvancedDrawer';
 
-// 基础模型服务卡片默认值（与后端 ttf_service.js DEFAULT_MODEL_CONFIG 保持一致）
 const SVC_DEFAULT_PROJECT_DIR = '~/turbo-fieldfare';
 const SVC_DEFAULT_MFERENCE_DIR = '~/Mference';
-const SVC_CARD_DEFAULTS_TTF: Partial<ModelServiceConfig> = {
-  projectDir: SVC_DEFAULT_PROJECT_DIR,
-  port: 1235,
-  maxContext: 16384,
-  expertCacheSlots: 32,
-  expertCachePolicy: 'lfu',
-  prefill: 'on',
-  prefillChunkTokens: 'auto',
-  visionResidency: 'on-demand',
-  promptCacheMode: 'single-prefix',
-  thinking: 'default',
-  rdadvise: 'adaptive',
-  allowUnbackedContext: false,
-  idleAutoResetMinutes: 30,
+const DEFAULT_PORTS: Record<Exclude<ActiveChatProvider, 'deepseek'>, number> = {
+  ttf: 1235,
+  mference: 1241,
+  maple: 1242,
+  'qwen-qa': 1243,
+};
+const DEFAULT_TEMPS: Record<ActiveChatProvider, number> = {
+  ttf: DEFAULT_TTF_CONFIG.temperature,
+  mference: DEFAULT_MFERENCE_CONFIG.temperature,
+  maple: DEFAULT_MAPLE_CONFIG.temperature,
+  'qwen-qa': DEFAULT_QWEN_QA_CONFIG.temperature,
+  deepseek: DEFAULT_DEEPSEEK_CONFIG.temperature,
+};
+const CONTEXT_OPTIONS: Record<ActiveChatProvider, number[]> = {
+  ttf: [8192, 16384, 32768, 65536, 131072, 262144],
+  mference: [8192, 16384, 32768, 65536, 128000, 262144],
+  maple: [8192, 16384, 32768, 65536, 128000],
+  'qwen-qa': [8192, 16384, 32768, 65536],
+  deepseek: [32768, 65536, 131072, 262144, 1000000],
+};
+const PROVIDER_TO_ENGINE: Record<Exclude<ActiveChatProvider, 'deepseek'>, ModelEngine> = {
+  ttf: 'turbo-fieldfare',
+  mference: 'mference',
+  maple: 'maple-mlx',
+  'qwen-qa': 'qwen-qa',
 };
 
-const SVC_CARD_DEFAULTS_MFERENCE: Partial<ModelServiceConfig> = {
-  mferenceProjectDir: SVC_DEFAULT_MFERENCE_DIR,
-  mferencePort: 1241,
-  mferenceMaxContext: 32768,
-  mferencePromptCacheMode: 'multi-prefix',
-  mferenceShadowBudget: 4,
-  mferenceVerify: 'auto',
-  mferenceQueueLimit: 4,
-  mferencePrefillChunk: 'auto',
-  idleAutoResetMinutes: 30,
-};
+function normalizeProvider(raw?: string): ActiveChatProvider {
+  if (raw === 'mference' || raw === 'maple' || raw === 'qwen-qa' || raw === 'deepseek') {
+    return raw;
+  }
+  return 'ttf';
+}
 
-const SVC_CARD_DEFAULTS_MAPLE: Partial<ModelServiceConfig> = {
-  maplePort: 1242,
-  maplePromptCacheSize: 4,
-  maplePrefillStepSize: 2048,
-  mapleFlashHead: false,
-  idleAutoResetMinutes: 30,
-};
-
-const SVC_CARD_DEFAULTS_QWEN_QA: Partial<ModelServiceConfig> = {
-  qwenQaPort: 1243,
-  qwenQaMaxTokens: 4096,
-  qwenQaPromptCacheSize: 2,
-  qwenQaThinking: false,
-  idleAutoResetMinutes: 30,
-};
-
-const ENGINE_DISPLAY_NAME: Record<ModelEngine, string> = {
-  'turbo-fieldfare': 'TurboFieldfare',
-  mference: 'Mference',
-  'maple-mlx': 'Maple MLX',
-  'qwen-qa': 'Qwen 3.5 9B',
-};
+function formatContextOption(v: number): string {
+  if (v === 128000) return '128K';
+  if (v === 1000000) return '1M';
+  return `${Math.round(v / 1024)}K`;
+}
 
 function openExternalUrl(url?: string | null) {
   if (!url) return;
-  const w = window as unknown as {
-    webkit?: { messageHandlers?: { openExternal?: { postMessage: (m: unknown) => void } } };
-  };
-  const bridge = w.webkit?.messageHandlers?.openExternal;
-  if (bridge) {
-    bridge.postMessage(url);
-  } else {
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }
+  const bridge = (
+    window as unknown as {
+      webkit?: { messageHandlers?: { openExternal?: { postMessage: (m: unknown) => void } } };
+    }
+  ).webkit?.messageHandlers?.openExternal;
+  if (bridge) bridge.postMessage(url);
+  else window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-function formatDownloadMeta(state?: {
-  active?: boolean;
-  phase?: string;
-  downloadedBytes?: number;
-  totalBytes?: number;
-  speedBps?: number;
-  etaSeconds?: number | null;
-}, showCompletedPhase?: string) {
+function formatDownloadMeta(
+  state?: {
+    active?: boolean;
+    phase?: string;
+    downloadedBytes?: number;
+    totalBytes?: number;
+    speedBps?: number;
+    etaSeconds?: number | null;
+  },
+  showCompletedPhase?: string
+) {
   const bytesLine =
     state?.active || (showCompletedPhase && state?.phase === showCompletedPhase)
       ? `${((state?.downloadedBytes || 0) / 1048576).toFixed(0)} MB / ${(
@@ -108,9 +130,29 @@ function formatDownloadMeta(state?: {
   return { bytesLine, speedLine };
 }
 
+function isEngineReady(provider: Exclude<ActiveChatProvider, 'deepseek'>, status: ModelServiceStatus | null): boolean {
+  if (!status) return false;
+  if (provider === 'ttf') {
+    const c = status.ttf?.checks;
+    return Boolean(c?.repo && c?.binary && c?.model);
+  }
+  if (provider === 'mference') {
+    const c = status.mference?.checks;
+    return Boolean(c?.repo && c?.binary && c?.model);
+  }
+  if (provider === 'maple') {
+    const a = status.maple?.assets as MapleAssets | undefined;
+    return Boolean(a?.runtime?.ready && a?.model?.ready);
+  }
+  const a = status.qwenQa?.assets as QwenQaAssets | undefined;
+  return Boolean(a?.runtime?.ready && a?.model?.ready);
+}
+
 interface ModelServiceCardProps {
   status: ModelServiceStatus | null;
   isOpen: boolean;
+  settings: AppSettings;
+  onSave?: (settings: AppSettings) => void;
   pickedDir?: { path: string; key: string; nonce: number } | null;
   onRefresh: () => Promise<ModelServiceStatus | null>;
   t: TranslateFn;
@@ -119,41 +161,110 @@ interface ModelServiceCardProps {
 export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   status: svcStatus,
   isOpen,
+  settings,
+  onSave,
   pickedDir,
   onRefresh,
   t,
 }) => {
+  const activeProvider = normalizeProvider(settings.apiProvider);
+  const [viewingProvider, setViewingProvider] = useState<ActiveChatProvider>(activeProvider);
+
+  // 后端进程级字段（仅在高级抽屉与精准 diff 时使用）
   const [svcForm, setSvcForm] = useState<Partial<ModelServiceConfig>>({});
-  const [selectedEngine, setSelectedEngine] = useState<ModelEngine>('turbo-fieldfare');
   const [svcProjectDir, setSvcProjectDir] = useState('');
   const [svcMferenceProjectDir, setSvcMferenceProjectDir] = useState('');
-  const [svcBusy, setSvcBusy] = useState<string | null>(null);
-  const [svcMsg, setSvcMsg] = useState<{ text: string; isError: boolean } | null>(null);
-  const [mapleBusy, setMapleBusy] = useState<string | null>(null);
-  const [qwenQaBusy, setQwenQaBusy] = useState<string | null>(null);
+  const loadedSvcConfigRef = useRef<Partial<ModelServiceConfig> | null>(null);
+
+  // 5 套独立的对话偏好（UI 只暴露 maxContext / temperature / systemPrompt）
+  const [ttfConfig, setTtfConfig] = useState<TtfProviderConfig>(() => ({
+    ...DEFAULT_TTF_CONFIG,
+    ...(settings.ttfConfig || settings.localConfig || {}),
+  }));
+  const [mferenceConfig, setMferenceConfig] = useState<MferenceProviderConfig>(() => ({
+    ...DEFAULT_MFERENCE_CONFIG,
+    ...(settings.mferenceConfig || {}),
+  }));
+  const [mapleConfig, setMapleConfig] = useState<MapleProviderConfig>(() => ({
+    ...DEFAULT_MAPLE_CONFIG,
+    ...(settings.mapleConfig || {}),
+  }));
+  const [qwenQaConfig, setQwenQaConfig] = useState<QwenQaProviderConfig>(() => ({
+    ...DEFAULT_QWEN_QA_CONFIG,
+    ...(settings.qwenQaConfig || {}),
+  }));
+  const [deepseekConfig, setDeepSeekConfig] = useState<DeepSeekProviderConfig>(() => ({
+    ...DEFAULT_DEEPSEEK_CONFIG,
+    ...(settings.deepseekConfig || {}),
+  }));
+  const [dsCustomModelId, setDsCustomModelId] = useState(() => {
+    const id = settings.deepseekConfig?.modelId || settings.deepseekModelId || 'deepseek-flash';
+    return ['deepseek-flash', 'deepseek-v4-pro'].includes(id) ? '' : id;
+  });
+
+  // 交互状态
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; isError: boolean } | null>(null);
+  const [assetBusy, setAssetBusy] = useState<string | null>(null);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [dsChecking, setDsChecking] = useState(false);
+  const [dsCheckMsg, setDsCheckMsg] = useState<{ text: string; isError: boolean } | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [logLines, setLogLines] = useState<string[] | null>(null);
+
   const msgTimerRef = useRef<number | null>(null);
-  const selectedEngineRef = useRef(selectedEngine);
-  selectedEngineRef.current = selectedEngine;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const loadedDsCredsRef = useRef<{ apiKey: string; baseUrl: string }>({
+    apiKey: '',
+    baseUrl: DEFAULT_DEEPSEEK_CONFIG.baseUrl,
+  });
+  const viewingEngineRef = useRef<ModelEngine>('turbo-fieldfare');
+  if (viewingProvider !== 'deepseek') {
+    viewingEngineRef.current = PROVIDER_TO_ENGINE[viewingProvider];
+  }
 
   const showMsg = (next: { text: string; isError: boolean }) => {
     if (msgTimerRef.current) clearTimeout(msgTimerRef.current);
-    setSvcMsg(next);
-    msgTimerRef.current = window.setTimeout(() => setSvcMsg(null), next.isError ? 5000 : 3500);
+    setMsg(next);
+    msgTimerRef.current = window.setTimeout(() => setMsg(null), next.isError ? 5000 : 3500);
   };
 
+  // 打开面板时一次性回填快照，避免轮询/保存覆盖正在编辑的内容
   useEffect(() => {
     if (!isOpen) {
+      setAdvancedOpen(false);
       setLogsOpen(false);
       setLogLines(null);
-      setSvcMsg(null);
+      setMsg(null);
+      setDsCheckMsg(null);
       return;
     }
+    const cur = settingsRef.current;
+    const initProvider = normalizeProvider(cur.apiProvider);
+    setViewingProvider(initProvider);
+    setTtfConfig({ ...DEFAULT_TTF_CONFIG, ...(cur.ttfConfig || cur.localConfig || {}) });
+    setMferenceConfig({ ...DEFAULT_MFERENCE_CONFIG, ...(cur.mferenceConfig || {}) });
+    setMapleConfig({ ...DEFAULT_MAPLE_CONFIG, ...(cur.mapleConfig || {}) });
+    setQwenQaConfig({ ...DEFAULT_QWEN_QA_CONFIG, ...(cur.qwenQaConfig || {}) });
+    const nextDsKey = cur.deepseekConfig?.apiKey || cur.deepseekApiKey || '';
+    const nextDsUrl = cur.deepseekConfig?.baseUrl || cur.deepseekBaseUrl || DEFAULT_DEEPSEEK_CONFIG.baseUrl;
+    const nextDsModel = cur.deepseekConfig?.modelId || cur.deepseekModelId || 'deepseek-flash';
+    setDeepSeekConfig({
+      ...DEFAULT_DEEPSEEK_CONFIG,
+      ...(cur.deepseekConfig || {}),
+      apiKey: nextDsKey,
+      baseUrl: nextDsUrl,
+      modelId: nextDsModel,
+    });
+    setDsCustomModelId(['deepseek-flash', 'deepseek-v4-pro'].includes(nextDsModel) ? '' : nextDsModel);
+    loadedDsCredsRef.current = { apiKey: nextDsKey.trim(), baseUrl: nextDsUrl.trim() };
+
     ModelServiceAPI.getConfig().then((cfg) => {
       if (cfg) {
         setSvcForm(cfg);
-        setSelectedEngine(cfg.engine || 'turbo-fieldfare');
+        loadedSvcConfigRef.current = { ...cfg };
         setSvcProjectDir(cfg.projectDir || SVC_DEFAULT_PROJECT_DIR);
         setSvcMferenceProjectDir(cfg.mferenceProjectDir || SVC_DEFAULT_MFERENCE_DIR);
       }
@@ -161,80 +272,118 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen || !logsOpen) return;
+    if (!isOpen || !advancedOpen || !logsOpen || viewingProvider === 'deepseek') return;
     const id = setInterval(() => {
-      ModelServiceAPI.getLogs(200, selectedEngineRef.current).then((d) => setLogLines(d?.lines ?? null));
+      ModelServiceAPI.getLogs(200, viewingEngineRef.current).then((d) => setLogLines(d?.lines ?? null));
     }, 3000);
     return () => clearInterval(id);
-  }, [isOpen, logsOpen]);
+  }, [isOpen, advancedOpen, logsOpen, viewingProvider]);
 
   useEffect(() => {
     if (!pickedDir?.path) return;
-    const target = pickedDir.key || selectedEngineRef.current;
-    if (target === 'mference') {
-      setSvcMferenceProjectDir(pickedDir.path);
-    } else if (target !== 'zim' && target !== 'wiki') {
-      setSvcProjectDir(pickedDir.path);
-    }
+    const target = pickedDir.key || viewingEngineRef.current;
+    if (target === 'mference') setSvcMferenceProjectDir(pickedDir.path);
+    else if (target !== 'zim' && target !== 'wiki') setSvcProjectDir(pickedDir.path);
   }, [pickedDir]);
 
-  useEffect(() => () => {
-    if (msgTimerRef.current) clearTimeout(msgTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (msgTimerRef.current) clearTimeout(msgTimerRef.current);
+    },
+    []
+  );
 
-  const isMference = selectedEngine === 'mference';
-  const isMaple = selectedEngine === 'maple-mlx';
-  const isQwenQa = selectedEngine === 'qwen-qa';
+  const isDeepSeek = viewingProvider === 'deepseek';
+  const isMference = viewingProvider === 'mference';
+  const isMaple = viewingProvider === 'maple';
+  const isQwenQa = viewingProvider === 'qwen-qa';
+  const selectedEngine: ModelEngine = isDeepSeek ? 'turbo-fieldfare' : PROVIDER_TO_ENGINE[viewingProvider];
+
   const mapleAssets = svcStatus?.maple?.assets as MapleAssets | undefined;
   const qwenQaAssets = svcStatus?.qwenQa?.assets as QwenQaAssets | undefined;
   const qwenQaDownloadState = qwenQaAssets?.model.downloadState;
 
-  const handleSwitchEngine = (engine: ModelEngine) => {
-    if (selectedEngine === engine) return;
-    setSelectedEngine(engine);
-    selectedEngineRef.current = engine;
-    setSvcForm((prev) => ({ ...prev, engine }));
-    ModelServiceAPI.updateConfig({ engine }, false).catch((err) => {
-      console.error('Failed to update engine selection:', err);
-    });
-    if (logsOpen) {
-      ModelServiceAPI.getLogs(200, engine).then((d) => setLogLines(d?.lines ?? null));
+  const viewingLocalStatus =
+    isDeepSeek || !svcStatus
+      ? null
+      : isMference
+      ? svcStatus.mference
+      : isMaple
+      ? svcStatus.maple ?? null
+      : isQwenQa
+      ? svcStatus.qwenQa ?? null
+      : svcStatus.ttf;
+
+  // 当前查看模型的 3 个核心对话偏好读写
+  const currentChat = isDeepSeek
+    ? deepseekConfig
+    : isMference
+    ? mferenceConfig
+    : isMaple
+    ? mapleConfig
+    : isQwenQa
+    ? qwenQaConfig
+    : ttfConfig;
+
+  const updateCurrentChat = (patch: { maxContext?: number; temperature?: number; systemPrompt?: string }) => {
+    const withLinkedTokens =
+      patch.maxContext !== undefined
+        ? { ...patch, maxTokens: Math.floor(patch.maxContext / 2) }
+        : patch;
+    if (isDeepSeek) setDeepSeekConfig((prev) => ({ ...prev, ...withLinkedTokens }));
+    else if (isMference) setMferenceConfig((prev) => ({ ...prev, ...withLinkedTokens }));
+    else if (isMaple) setMapleConfig((prev) => ({ ...prev, ...withLinkedTokens }));
+    else if (isQwenQa) setQwenQaConfig((prev) => ({ ...prev, ...withLinkedTokens }));
+    else setTtfConfig((prev) => ({ ...prev, ...withLinkedTokens }));
+  };
+
+  const currentPort = isDeepSeek
+    ? 0
+    : isMaple
+    ? svcForm.maplePort ?? mapleConfig.apiPort ?? DEFAULT_PORTS.maple
+    : isQwenQa
+    ? svcForm.qwenQaPort ?? qwenQaConfig.apiPort ?? DEFAULT_PORTS['qwen-qa']
+    : isMference
+    ? svcForm.mferencePort ?? mferenceConfig.apiPort ?? DEFAULT_PORTS.mference
+    : svcForm.port ?? ttfConfig.apiPort ?? DEFAULT_PORTS.ttf;
+
+  const setCurrentPort = (val: number) => {
+    if (isMaple) {
+      const p = val || DEFAULT_PORTS.maple;
+      setSvcForm((prev) => ({ ...prev, maplePort: p }));
+      setMapleConfig((prev) => ({ ...prev, apiPort: p }));
+    } else if (isQwenQa) {
+      const p = val || DEFAULT_PORTS['qwen-qa'];
+      setSvcForm((prev) => ({ ...prev, qwenQaPort: p }));
+      setQwenQaConfig((prev) => ({ ...prev, apiPort: p }));
+    } else if (isMference) {
+      const p = val || DEFAULT_PORTS.mference;
+      setSvcForm((prev) => ({ ...prev, mferencePort: p }));
+      setMferenceConfig((prev) => ({ ...prev, apiPort: p }));
+    } else {
+      const p = val || DEFAULT_PORTS.ttf;
+      setSvcForm((prev) => ({ ...prev, port: p }));
+      setTtfConfig((prev) => ({ ...prev, apiPort: p }));
     }
   };
 
-  const handleEngineToggle = async (engine: ModelEngine, next: boolean) => {
-    setSvcBusy(`toggle-${engine}`);
-    try {
-      const enabledKey =
-        engine === 'mference'
-          ? 'mferenceEnabled'
-          : engine === 'maple-mlx'
-          ? 'mapleEnabled'
-          : engine === 'qwen-qa'
-          ? 'qwenQaEnabled'
-          : 'ttfEnabled';
-      await ModelServiceAPI.updateConfig(
-        { [enabledKey]: next, engine: next ? engine : selectedEngine } as Partial<ModelServiceConfig>,
-        false
-      );
-      await ModelServiceAPI.control(next ? 'start' : 'stop', engine);
-      await onRefresh();
-    } finally {
-      setSvcBusy(null);
+  const handleSelectTab = (provider: ActiveChatProvider) => {
+    if (viewingProvider === provider) return;
+    setViewingProvider(provider);
+    setMsg(null);
+    setDsCheckMsg(null);
+    if (logsOpen && provider !== 'deepseek') {
+      ModelServiceAPI.getLogs(200, PROVIDER_TO_ENGINE[provider]).then((d) => setLogLines(d?.lines ?? null));
     }
   };
 
-  const runAssetAction = async (
-    setBusy: React.Dispatch<React.SetStateAction<string | null>>,
-    label: string,
-    fn: () => Promise<unknown>
-  ) => {
-    setBusy(label);
+  const runAssetAction = async (label: string, fn: () => Promise<unknown>) => {
+    setAssetBusy(label);
     try {
       await fn();
       await onRefresh();
     } finally {
-      setBusy(null);
+      setAssetBusy(null);
     }
   };
 
@@ -245,72 +394,313 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         webkit?: { messageHandlers?: { chooseDirectory?: { postMessage: (m: unknown) => void } } };
       }
     ).webkit?.messageHandlers?.chooseDirectory;
-    if (bridge) {
-      bridge.postMessage({ currentPath: current, callbackKey: selectedEngine });
-    }
+    if (bridge) bridge.postMessage({ currentPath: current, callbackKey: selectedEngine });
   };
 
-  const handleSvcPathApply = async () => {
-    const targetDir = isMference ? svcMferenceProjectDir.trim() : svcProjectDir.trim();
-    if (!targetDir) return;
-    setSvcBusy('path');
-    setSvcMsg(null);
+  const formatDsCheckResult = (status: 'ok' | 'missing_key' | 'auth_error' | 'offline') => {
+    if (status === 'ok') return { text: t('deepseekCheckOk'), isError: false };
+    if (status === 'missing_key') return { text: t('deepseekCheckMissingKey'), isError: true };
+    if (status === 'auth_error') return { text: t('deepseekCheckAuthError'), isError: true };
+    return { text: t('deepseekCheckOffline'), isError: true };
+  };
+
+  const handleTestDeepSeek = async () => {
+    setDsChecking(true);
+    setDsCheckMsg(null);
     try {
-      const partial: Partial<ModelServiceConfig> = isMference
-        ? { engine: selectedEngine, mferenceProjectDir: targetDir }
-        : { engine: selectedEngine, projectDir: targetDir };
-      const r = await ModelServiceAPI.updateConfig(partial, true);
-      showMsg({
-        text: r.success ? t('modelServicePathApplied') : t('modelServiceActionFailed'),
-        isError: !r.success,
+      const res = await ModelServiceAPI.checkDeepSeek({
+        apiKey: deepseekConfig.apiKey.trim(),
+        baseUrl: deepseekConfig.baseUrl.trim() || DEFAULT_DEEPSEEK_CONFIG.baseUrl,
       });
+      setDsCheckMsg(formatDsCheckResult(res.status));
       await onRefresh();
     } finally {
-      setSvcBusy(null);
+      setDsChecking(false);
     }
   };
 
-  const handleSvcApplyParams = async () => {
-    setSvcBusy('apply');
-    setSvcMsg(null);
+  // 模式一确认操作：切换自动关旧启新；仅保存时按进程级字段精准 Diff 热重启
+  const handleConfirm = async () => {
+    setBusy('confirm');
+    setMsg(null);
     try {
-      const payload: Partial<ModelServiceConfig> = {
-        ...svcForm,
-        engine: selectedEngine,
-        port: Number(svcForm.port) || 1235,
-        mferencePort: Number(svcForm.mferencePort) || 1241,
-        maplePort: Number(svcForm.maplePort) || 1242,
-        qwenQaPort: Number(svcForm.qwenQaPort) || 1243,
+      const ttfPort = Number(svcForm.port ?? ttfConfig.apiPort) || DEFAULT_PORTS.ttf;
+      const mferencePort = Number(svcForm.mferencePort ?? mferenceConfig.apiPort) || DEFAULT_PORTS.mference;
+      const maplePort = Number(svcForm.maplePort ?? mapleConfig.apiPort) || DEFAULT_PORTS.maple;
+      const qwenQaPort = Number(svcForm.qwenQaPort ?? qwenQaConfig.apiPort) || DEFAULT_PORTS['qwen-qa'];
+
+      const finalTtf: TtfProviderConfig = { ...ttfConfig, apiPort: ttfPort, apiBaseUrl: '' };
+      const finalMference: MferenceProviderConfig = { ...mferenceConfig, apiPort: mferencePort, apiBaseUrl: '' };
+      const finalMaple: MapleProviderConfig = { ...mapleConfig, apiPort: maplePort, apiBaseUrl: '' };
+      const finalQwenQa: QwenQaProviderConfig = { ...qwenQaConfig, apiPort: qwenQaPort, apiBaseUrl: '' };
+
+      const cleanApiKey = deepseekConfig.apiKey.trim();
+      const cleanBaseUrl = deepseekConfig.baseUrl.trim() || DEFAULT_DEEPSEEK_CONFIG.baseUrl;
+      const effectiveDsModel = dsCustomModelId.trim() || deepseekConfig.modelId || 'deepseek-flash';
+      const dsMaxCtx = Number(deepseekConfig.maxContext || 131072);
+      const finalDs: DeepSeekProviderConfig = {
+        ...deepseekConfig,
+        apiKey: cleanApiKey,
+        baseUrl: cleanBaseUrl,
+        modelId: effectiveDsModel,
+        maxContext: dsMaxCtx,
+        maxTokens: Math.floor(dsMaxCtx / 2),
       };
-      // 目录留空 = 「不改」，绝不能拿默认值兜底
-      const dirFields: Array<[keyof ModelServiceConfig, string]> = [
-        ['projectDir', svcProjectDir],
-        ['mferenceProjectDir', svcMferenceProjectDir],
-      ];
-      for (const [key, value] of dirFields) {
-        const trimmed = value.trim();
-        if (trimmed) (payload as Record<string, unknown>)[key] = trimmed;
-      }
 
-      const r = await ModelServiceAPI.updateConfig(payload, true);
-      showMsg({
-        text: r.success
-          ? r.restarted
-            ? t('modelServiceApplyDone')
-            : t('modelServiceApplySaved')
-          : t('modelServiceActionFailed'),
-        isError: !r.success,
+      const flatMap: Record<ActiveChatProvider, Partial<AppSettings>> = {
+        ttf: {
+          apiPort: finalTtf.apiPort,
+          apiBaseUrl: '',
+          modelId: finalTtf.modelId,
+          maxContext: finalTtf.maxContext,
+          maxTokens: finalTtf.maxTokens,
+          temperature: finalTtf.temperature,
+          topP: finalTtf.topP,
+          topK: finalTtf.topK,
+          minP: undefined,
+          presencePenalty: undefined,
+          repetitionPenalty: finalTtf.repetitionPenalty,
+          reasoningEffort: finalTtf.reasoningEffort || 'default',
+          seed: finalTtf.seed,
+          stopStrings: finalTtf.stopStrings,
+          systemPrompt: finalTtf.systemPrompt,
+        },
+        mference: {
+          apiPort: finalMference.apiPort,
+          apiBaseUrl: '',
+          modelId: finalMference.modelId,
+          maxContext: finalMference.maxContext,
+          maxTokens: finalMference.maxTokens,
+          temperature: finalMference.temperature,
+          topP: finalMference.topP,
+          topK: finalMference.topK,
+          minP: finalMference.minP,
+          presencePenalty: finalMference.presencePenalty,
+          repetitionPenalty: finalMference.repetitionPenalty,
+          reasoningEffort: finalMference.reasoningEffort || 'low',
+          seed: finalMference.seed,
+          stopStrings: finalMference.stopStrings || [],
+          systemPrompt: finalMference.systemPrompt,
+        },
+        maple: {
+          apiPort: finalMaple.apiPort,
+          apiBaseUrl: '',
+          modelId: finalMaple.modelId,
+          maxContext: finalMaple.maxContext,
+          maxTokens: finalMaple.maxTokens,
+          temperature: finalMaple.temperature,
+          topP: finalMaple.topP,
+          topK: finalMaple.topK,
+          minP: finalMaple.minP,
+          presencePenalty: finalMaple.presencePenalty,
+          repetitionPenalty: finalMaple.repetitionPenalty,
+          reasoningEffort: 'default',
+          seed: finalMaple.seed,
+          stopStrings: finalMaple.stopStrings || [],
+          systemPrompt: finalMaple.systemPrompt,
+        },
+        'qwen-qa': {
+          apiPort: finalQwenQa.apiPort,
+          apiBaseUrl: '',
+          modelId: finalQwenQa.modelId,
+          maxContext: finalQwenQa.maxContext,
+          maxTokens: finalQwenQa.maxTokens,
+          temperature: finalQwenQa.temperature,
+          topP: finalQwenQa.topP,
+          topK: finalQwenQa.topK,
+          minP: finalQwenQa.minP,
+          presencePenalty: finalQwenQa.presencePenalty,
+          repetitionPenalty: finalQwenQa.repetitionPenalty,
+          reasoningEffort: 'default',
+          seed: finalQwenQa.seed,
+          stopStrings: finalQwenQa.stopStrings || [],
+          systemPrompt: finalQwenQa.systemPrompt,
+        },
+        deepseek: {
+          apiBaseUrl: finalDs.baseUrl,
+          modelId: finalDs.modelId,
+          maxContext: finalDs.maxContext,
+          maxTokens: finalDs.maxTokens,
+          temperature: finalDs.temperature,
+          topP: finalDs.topP,
+          topK: undefined,
+          repetitionPenalty: undefined,
+          reasoningEffort: finalDs.reasoningEffort,
+          seed: finalDs.seed,
+          stopStrings: finalDs.stopStrings,
+          systemPrompt: finalDs.systemPrompt,
+        },
+      };
+
+      // 1. 始终先落盘前端 settings.json（保留各模型官方推荐次级采样参数）
+      onSave?.({
+        ...settings,
+        apiProvider: viewingProvider,
+        ttfConfig: finalTtf,
+        mferenceConfig: finalMference,
+        mapleConfig: finalMaple,
+        qwenQaConfig: finalQwenQa,
+        deepseekConfig: finalDs,
+        localConfig: finalTtf as AppSettings['localConfig'],
+        deepseekApiKey: cleanApiKey,
+        deepseekModelId: finalDs.modelId,
+        deepseekBaseUrl: finalDs.baseUrl,
+        ...flatMap[viewingProvider],
       });
-      await onRefresh();
+
+      const switching = viewingProvider !== activeProvider;
+
+      // 2. 构建当前查看本地引擎对应的后端补丁
+      const buildLocalPatch = (engine: ModelEngine): Partial<ModelServiceConfig> => {
+        if (engine === 'mference') {
+          const dir = svcMferenceProjectDir.trim();
+          return {
+            engine,
+            mferencePort,
+            mferenceMaxContext: finalMference.maxContext,
+            ...(dir ? { mferenceProjectDir: dir } : {}),
+          };
+        }
+        if (engine === 'maple-mlx') {
+          return {
+            engine,
+            maplePort,
+            idleUnloadMin: Math.max(0, Number(svcForm.idleUnloadMin ?? 30)),
+          };
+        }
+        if (engine === 'qwen-qa') {
+          return {
+            engine,
+            qwenQaPort,
+            idleUnloadMin: Math.max(0, Number(svcForm.idleUnloadMin ?? 30)),
+          };
+        }
+        const dir = svcProjectDir.trim();
+        return {
+          engine,
+          port: ttfPort,
+          maxContext: finalTtf.maxContext,
+          allowUnbackedContext: Boolean(svcForm.allowUnbackedContext),
+          ...(dir ? { projectDir: dir } : {}),
+        };
+      };
+
+      if (switching) {
+        if (viewingProvider === 'deepseek') {
+          // 切到云端：自动停掉全部本地模型释放显存，并立即检测云端连通性
+          await ModelServiceAPI.control('stop', 'all');
+          const res = await ModelServiceAPI.checkDeepSeek({ apiKey: cleanApiKey, baseUrl: cleanBaseUrl });
+          loadedDsCredsRef.current = { apiKey: cleanApiKey, baseUrl: cleanBaseUrl };
+          setDsCheckMsg(formatDsCheckResult(res.status));
+          showMsg({
+            text: res.ok ? t('chatModelSwitchedCloudOk') : formatDsCheckResult(res.status).text,
+            isError: !res.ok,
+          });
+        } else {
+          // 切到本地：先同步配置；
+          // 托管按需引擎（maple / qwen-qa）仅停旧腾显存并进入 standby 待命，首条消息时按需唤醒；
+          // 外部引擎（ttf / mference）就绪则立即关旧启新。
+          const targetEngine = PROVIDER_TO_ENGINE[viewingProvider];
+          const isManagedOnDemand = targetEngine === 'maple-mlx' || targetEngine === 'qwen-qa';
+          const patch = buildLocalPatch(targetEngine);
+          const cfgRes = await ModelServiceAPI.updateConfig(patch, false);
+          if (cfgRes.config) loadedSvcConfigRef.current = { ...cfgRes.config };
+          const latest = await onRefresh();
+          if (isManagedOnDemand) {
+            await ModelServiceAPI.control('stop', 'all');
+            if (isEngineReady(viewingProvider, latest ?? svcStatus)) {
+              showMsg({ text: t('chatModelSwitchedStandby'), isError: false });
+            } else {
+              showMsg({ text: t('chatModelSwitchedPendingReady'), isError: false });
+            }
+          } else if (isEngineReady(viewingProvider, latest ?? svcStatus)) {
+            await ModelServiceAPI.control('start', targetEngine);
+            showMsg({ text: t('chatModelSwitchedStarting'), isError: false });
+          } else {
+            await ModelServiceAPI.control('stop', 'all');
+            showMsg({ text: t('chatModelSwitchedPendingReady'), isError: false });
+          }
+        }
+        await onRefresh();
+      } else {
+        // 未切换模型：精准 Diff，纯对话参数变化零重启！
+        if (viewingProvider === 'deepseek') {
+          const credsChanged =
+            cleanApiKey !== loadedDsCredsRef.current.apiKey ||
+            cleanBaseUrl !== loadedDsCredsRef.current.baseUrl;
+          if (credsChanged || svcStatus?.deepseek?.detail !== 'ok') {
+            const res = await ModelServiceAPI.checkDeepSeek({ apiKey: cleanApiKey, baseUrl: cleanBaseUrl });
+            loadedDsCredsRef.current = { apiKey: cleanApiKey, baseUrl: cleanBaseUrl };
+            setDsCheckMsg(formatDsCheckResult(res.status));
+            showMsg({
+              text: res.ok ? t('chatModelSavedNoRestart') : formatDsCheckResult(res.status).text,
+              isError: !res.ok,
+            });
+          } else {
+            showMsg({ text: t('chatModelSavedNoRestart'), isError: false });
+          }
+          await onRefresh();
+        } else {
+          const prev = loadedSvcConfigRef.current || {};
+          const engine = PROVIDER_TO_ENGINE[viewingProvider];
+          const patch = buildLocalPatch(engine);
+          let processChanged = false;
+          let idleChanged = false;
+          if (engine === 'turbo-fieldfare') {
+            processChanged =
+              Number(prev.port ?? DEFAULT_PORTS.ttf) !== patch.port ||
+              Number(prev.maxContext ?? 16384) !== patch.maxContext ||
+              Boolean(prev.allowUnbackedContext) !== Boolean(patch.allowUnbackedContext) ||
+              (patch.projectDir !== undefined &&
+                (prev.projectDir || SVC_DEFAULT_PROJECT_DIR) !== patch.projectDir);
+          } else if (engine === 'mference') {
+            processChanged =
+              Number(prev.mferencePort ?? DEFAULT_PORTS.mference) !== patch.mferencePort ||
+              Number(prev.mferenceMaxContext ?? 32768) !== patch.mferenceMaxContext ||
+              (patch.mferenceProjectDir !== undefined &&
+                (prev.mferenceProjectDir || SVC_DEFAULT_MFERENCE_DIR) !== patch.mferenceProjectDir);
+          } else if (engine === 'maple-mlx') {
+            processChanged = Number(prev.maplePort ?? DEFAULT_PORTS.maple) !== patch.maplePort;
+            idleChanged = Number(prev.idleUnloadMin ?? 30) !== Number(patch.idleUnloadMin ?? 30);
+          } else {
+            processChanged = Number(prev.qwenQaPort ?? DEFAULT_PORTS['qwen-qa']) !== patch.qwenQaPort;
+            idleChanged = Number(prev.idleUnloadMin ?? 30) !== Number(patch.idleUnloadMin ?? 30);
+          }
+
+          if (processChanged) {
+            const r = await ModelServiceAPI.updateConfig(patch, true);
+            if (r.config) loadedSvcConfigRef.current = { ...r.config };
+            showMsg({
+              text: r.success
+                ? r.restarted
+                  ? t('modelServiceApplyDone')
+                  : t('chatModelSavedNoRestart')
+                : t('modelServiceActionFailed'),
+              isError: !r.success,
+            });
+            await onRefresh();
+          } else if (idleChanged) {
+            const r = await ModelServiceAPI.updateConfig({ idleUnloadMin: patch.idleUnloadMin }, false);
+            if (r.config) loadedSvcConfigRef.current = { ...r.config };
+            showMsg({
+              text: r.success ? t('chatModelSavedNoRestart') : t('modelServiceActionFailed'),
+              isError: !r.success,
+            });
+            await onRefresh();
+          } else {
+            showMsg({ text: t('chatModelSavedNoRestart'), isError: false });
+          }
+        }
+      }
     } finally {
-      setSvcBusy(null);
+      setBusy(null);
     }
   };
 
   const toggleLogs = async () => {
     const next = !logsOpen;
     setLogsOpen(next);
-    if (next) {
+    if (next && !isDeepSeek) {
       const d = await ModelServiceAPI.getLogs(200, selectedEngine);
       setLogLines(d?.lines ?? null);
     }
@@ -318,38 +708,51 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
 
   const handleReset = () => {
     if (isMaple) {
-      setSvcForm((prev) => ({ ...prev, ...SVC_CARD_DEFAULTS_MAPLE }));
+      setSvcForm((prev) => ({ ...prev, maplePort: DEFAULT_PORTS.maple, idleUnloadMin: 30 }));
+      setMapleConfig({ ...DEFAULT_MAPLE_CONFIG });
     } else if (isQwenQa) {
-      setSvcForm((prev) => ({ ...prev, ...SVC_CARD_DEFAULTS_QWEN_QA }));
+      setSvcForm((prev) => ({ ...prev, qwenQaPort: DEFAULT_PORTS['qwen-qa'], idleUnloadMin: 30 }));
+      setQwenQaConfig({ ...DEFAULT_QWEN_QA_CONFIG });
     } else if (isMference) {
-      setSvcForm((prev) => ({ ...prev, ...SVC_CARD_DEFAULTS_MFERENCE }));
+      setSvcForm((prev) => ({ ...prev, mferencePort: DEFAULT_PORTS.mference, mferenceMaxContext: 32768 }));
       setSvcMferenceProjectDir(SVC_DEFAULT_MFERENCE_DIR);
+      setMferenceConfig({ ...DEFAULT_MFERENCE_CONFIG });
+    } else if (isDeepSeek) {
+      setDeepSeekConfig((prev) => ({ ...DEFAULT_DEEPSEEK_CONFIG, apiKey: prev.apiKey }));
+      setDsCustomModelId('');
+      setDsCheckMsg(null);
     } else {
-      setSvcForm((prev) => ({ ...prev, ...SVC_CARD_DEFAULTS_TTF }));
+      setSvcForm((prev) => ({
+        ...prev,
+        port: DEFAULT_PORTS.ttf,
+        maxContext: 16384,
+        allowUnbackedContext: false,
+      }));
       setSvcProjectDir(SVC_DEFAULT_PROJECT_DIR);
+      setTtfConfig({ ...DEFAULT_TTF_CONFIG });
     }
-    setSvcMsg(null);
+    setMsg(null);
   };
 
-  const currentEngineStatus = svcStatus
-    ? isMference
-      ? svcStatus.mference
-      : isMaple
-      ? svcStatus.maple ?? null
-      : isQwenQa
-      ? svcStatus.qwenQa ?? null
-      : svcStatus.ttf
-    : null;
-  const isCurrentEngineActive =
-    currentEngineStatus?.status === 'running' ||
-    currentEngineStatus?.status === 'loading' ||
-    currentEngineStatus?.status === 'starting' ||
-    currentEngineStatus?.status === 'restart';
-
+  // 右上角简洁总状态灯
   const cardState = deriveServiceState({ status: svcStatus?.status });
+  const headerPort = svcStatus?.activeProvider === 'deepseek' ? undefined : (svcStatus?.port ?? undefined);
+
+  const providerTabs: Array<{
+    id: ActiveChatProvider;
+    labelKey: TranslationKeys;
+    capKey: TranslationKeys;
+    dotStatus?: string;
+  }> = [
+    { id: 'ttf', labelKey: 'modelEngineTTF', capKey: 'chatModelCapTTF', dotStatus: svcStatus?.ttf?.status },
+    { id: 'mference', labelKey: 'modelEngineMference', capKey: 'chatModelCapMference', dotStatus: svcStatus?.mference?.status },
+    { id: 'maple', labelKey: 'modelEngineMaple', capKey: 'chatModelCapMaple', dotStatus: svcStatus?.maple?.status },
+    { id: 'qwen-qa', labelKey: 'modelEngineQwenQa', capKey: 'chatModelCapQwenQa', dotStatus: svcStatus?.qwenQa?.status },
+    { id: 'deepseek', labelKey: 'providerDeepSeekShort', capKey: 'chatModelCapDeepSeek', dotStatus: svcStatus?.deepseek?.status },
+  ];
+
   const mapleRuntimeState = mapleAssets?.runtime.installState;
   const mapleDownloadState = mapleAssets?.model.downloadState;
-
   const mapleRuntimePhaseText = mapleRuntimeState?.active
     ? (() => {
         const key = `mapleStep_${mapleRuntimeState.step || 'prepare'}` as TranslationKeys;
@@ -357,7 +760,6 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         return label === key ? mapleRuntimeState.stepLabel || t('maplePhaseWorking') : label;
       })()
     : '';
-
   const mapleModelPhaseText = mapleDownloadState?.active
     ? mapleDownloadState.phase === 'probing'
       ? t('maplePhaseProbing')
@@ -365,697 +767,457 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
       ? t('maplePhaseCleaning')
       : t('maplePhaseDownloading')
     : '';
-
   const mapleModelMeta = formatDownloadMeta(mapleDownloadState, 'completed');
   const qwenQaModelMeta = formatDownloadMeta(qwenQaDownloadState, 'done');
 
-  const engineTabs: Array<{
-    id: ModelEngine;
-    labelKey: TranslationKeys;
-    engineStatus?: { status?: string; port?: number } | null;
-  }> = [
-    { id: 'turbo-fieldfare', labelKey: 'modelEngineTTF', engineStatus: svcStatus?.ttf },
-    { id: 'mference', labelKey: 'modelEngineMference', engineStatus: svcStatus?.mference },
-    { id: 'maple-mlx', labelKey: 'modelEngineMaple', engineStatus: svcStatus?.maple },
-    { id: 'qwen-qa', labelKey: 'modelEngineQwenQa', engineStatus: svcStatus?.qwenQa },
-  ];
-
-  const selectCls =
-    'w-full bg-[#f6f8fa] dark:bg-[#18191c] border border-black/10 dark:border-[#343740] rounded-lg px-2 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-amber-500 focus:outline-none';
+  const isSwitching = viewingProvider !== activeProvider;
+  const localChecksOk = Boolean(
+    viewingLocalStatus?.checks?.repo &&
+      viewingLocalStatus?.checks?.binary &&
+      viewingLocalStatus?.checks?.model
+  );
+  const defaultTemp = DEFAULT_TEMPS[viewingProvider];
 
   return (
-    <div className="p-5 rounded-2xl bg-white dark:bg-[#202127] border border-black/5 dark:border-white/5 space-y-4 shadow-xs">
-      {/* 头部：标题 + 状态灯/端口 */}
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-2 pt-0.5">
-          <Server className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-          <span className="font-semibold text-xs text-[#1f2328] dark:text-[#f1f3f7]">
-            {t('modelServiceTitle')}
-          </span>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <span className={`w-2 h-2 rounded-full flex-shrink-0 ${SERVICE_STATE_CARD_DOT_CLASS[cardState]}`} />
-            <span className={SERVICE_STATE_CARD_TEXT_CLASS[cardState]}>
-              {formatServiceStateText(cardState, t, svcStatus?.port)}
-            </span>
-          </div>
-          <span className="text-[10px] text-zinc-400 dark:text-zinc-500 text-right leading-tight select-none">
-            {cardState === 'online'
-              ? `${t('modelDetailCurrentEngine')}: ${ENGINE_DISPLAY_NAME[selectedEngine]}`
-              : cardState === 'starting'
-              ? t('modelDetailLoading')
-              : t('modelDetailStopped')}
-          </span>
-        </div>
-      </div>
+    <ServiceCard>
+      {/* 1. 头部：标题 + 简洁总状态灯 */}
+      <ServiceCardHeader
+        icon={<Server className="w-4 h-4" />}
+        title={t('tabChatModel')}
+        accent="blue"
+        state={cardState}
+        stateText={formatServiceStateText(cardState, t, headerPort)}
+      />
 
-      {/* Base Model 引擎切换选择器 (2x2 Grid) */}
-      <div className="mb-3">
-        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
-          {t('modelEngineLabel')}
-        </label>
-        <div className="grid grid-cols-2 gap-2 p-1 bg-black/5 dark:bg-white/5 rounded-xl border border-black/5 dark:border-white/5">
-          {engineTabs.map((tab) => (
+      {/* 2. 统一五模型源选择器（点击仅查看/编辑，点确认按钮才真正切换） */}
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 p-1 bg-black/[0.04] dark:bg-white/[0.04] rounded-xl border border-black/5 dark:border-white/5">
+        {providerTabs.map((tab) => {
+          const selected = viewingProvider === tab.id;
+          const active = activeProvider === tab.id;
+          return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => handleSwitchEngine(tab.id)}
-              className={`py-1.5 px-3 rounded-lg text-xs font-medium transition-all flex items-center justify-between cursor-pointer gap-2 ${
-                selectedEngine === tab.id
-                  ? 'bg-white dark:bg-[#202127] text-amber-700 dark:text-amber-400 shadow-sm font-semibold'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+              onClick={() => handleSelectTab(tab.id)}
+              className={`px-2.5 py-2 rounded-lg text-left transition-all cursor-pointer flex flex-col gap-0.5 ${
+                selected
+                  ? 'bg-white dark:bg-[#2a2c34] shadow-sm ring-1 ring-blue-500/30'
+                  : 'hover:bg-white/60 dark:hover:bg-white/[0.04]'
               }`}
             >
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                    SERVICE_STATE_CARD_DOT_CLASS[deriveServiceState({ status: tab.engineStatus?.status })]
-                  }`}
-                />
-                <span className="truncate" title={t(tab.labelKey)}>
-                  {t(tab.labelKey)}
-                </span>
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
+                      SERVICE_STATE_CARD_DOT_CLASS[deriveServiceState({ status: tab.dotStatus })]
+                    }`}
+                  />
+                  <span
+                    className={`text-[11px] truncate ${
+                      selected
+                        ? 'font-semibold text-blue-600 dark:text-blue-400'
+                        : 'font-medium text-zinc-700 dark:text-zinc-200'
+                    }`}
+                  >
+                    {t(tab.labelKey)}
+                  </span>
+                </div>
+                {active && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium flex-shrink-0">
+                    {t('chatModelActiveBadge')}
+                  </span>
+                )}
               </div>
-              <span className="text-[10px] font-mono opacity-60 flex-shrink-0 ml-1">
-                {tab.engineStatus?.port ? `:${tab.engineStatus.port}` : ''}
+              <span className="text-[10px] text-zinc-400 dark:text-zinc-500 truncate pl-3">
+                {t(tab.capKey)}
               </span>
             </button>
-          ))}
-        </div>
+          );
+        })}
       </div>
 
-      {/* 独立服务启停开关 */}
-      <div className="flex items-center justify-between gap-3 pb-3 mb-3 border-b border-black/5 dark:border-white/5">
-        <button
-          type="button"
-          onClick={() => handleEngineToggle(selectedEngine, !isCurrentEngineActive)}
-          disabled={svcBusy !== null}
-          className="flex-1 min-w-0 text-left cursor-pointer disabled:cursor-not-allowed"
-        >
-          <div className="font-medium text-zinc-700 dark:text-zinc-200">
-            {isMaple
-              ? t('mapleServiceAutoStart')
-              : isQwenQa
-              ? t('qwenQaServiceAutoStart')
-              : isMference
-              ? t('mferenceServiceAutoStart')
-              : t('ttfServiceAutoStart')}
-          </div>
-          <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
-            {isMaple
-              ? t('mapleServiceAutoStartDesc')
-              : isQwenQa
-              ? t('qwenQaServiceAutoStartDesc')
-              : isMference
-              ? t('mferenceServiceAutoStartDesc')
-              : t('ttfServiceAutoStartDesc')}
-          </div>
-        </button>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isCurrentEngineActive}
-          disabled={svcBusy !== null}
-          onClick={() => handleEngineToggle(selectedEngine, !isCurrentEngineActive)}
-          className={`relative w-10 h-[22px] rounded-full transition-colors flex-shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none ${
-            isCurrentEngineActive ? 'bg-amber-600' : 'bg-zinc-300 dark:bg-zinc-600'
-          }`}
-        >
-          <span
-            className={`absolute top-[2px] left-[2px] w-[18px] h-[18px] rounded-full bg-white shadow transition-transform duration-200 ${
-              isCurrentEngineActive ? 'translate-x-[18px]' : 'translate-x-0'
-            }`}
-          />
-        </button>
-      </div>
+      {/* 3. 就绪状态与连接区 */}
+      <div className="rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-black/5 dark:border-white/5 p-3 space-y-2.5">
+        {isDeepSeek ? (
+          <>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                  {t('deepseekApiKeyLabel')}
+                </label>
+                <a
+                  href="https://platform.deepseek.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  platform.deepseek.com ↗
+                </a>
+              </div>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type={showApiKey ? 'text' : 'password'}
+                    value={deepseekConfig.apiKey || ''}
+                    onChange={(e) => setDeepSeekConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
+                    placeholder={t('deepseekApiKeyPlaceholder')}
+                    className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg pl-2.5 pr-9 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 p-0.5 cursor-pointer"
+                  >
+                    {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={dsChecking}
+                  onClick={handleTestDeepSeek}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 active:scale-95 disabled:opacity-50 text-white text-xs font-medium transition-all cursor-pointer flex-shrink-0"
+                >
+                  {dsChecking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlugZap className="w-3.5 h-3.5" />}
+                  <span>{dsChecking ? t('deepseekChecking') : t('deepseekTestConn')}</span>
+                </button>
+              </div>
+              {dsCheckMsg && (
+                <div className={`mt-1 text-[11px] ${dsCheckMsg.isError ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400 font-medium'}`}>
+                  {dsCheckMsg.text}
+                </div>
+              )}
+            </div>
 
-      {/* 本体项目目录（仅 TTF / Mference） */}
-      {!isMaple && !isQwenQa && (
-        <>
-          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-            {t('modelServicePathLabel')}
-          </label>
-          <div className="flex gap-2 mb-1.5">
-            <input
-              type="text"
-              value={isMference ? svcMferenceProjectDir : svcProjectDir}
-              onChange={(e) => {
-                if (isMference) setSvcMferenceProjectDir(e.target.value);
-                else setSvcProjectDir(e.target.value);
-              }}
-              placeholder={isMference ? '~/Mference' : '~/turbo-fieldfare'}
-              className="flex-1 bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#f1f3f7] font-mono focus:outline-none focus:border-amber-500"
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex gap-1.5 p-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.04]">
+                {[
+                  { id: 'deepseek-flash', label: t('deepseekModelFlash') },
+                  { id: 'deepseek-v4-pro', label: t('deepseekModelPro') },
+                ].map((m) => {
+                  const selected = !dsCustomModelId.trim() && (deepseekConfig.modelId || 'deepseek-flash') === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setDsCustomModelId('');
+                        setDeepSeekConfig((prev) => ({ ...prev, modelId: m.id }));
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-white dark:bg-[#2a2c34] text-blue-600 dark:text-blue-400 shadow-xs'
+                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {dsCustomModelId.trim() && (
+                <span className="text-[10px] font-mono text-zinc-500 truncate">
+                  {dsCustomModelId.trim()}
+                </span>
+              )}
+            </div>
+          </>
+        ) : isMaple ? (
+          <div className="space-y-2">
+            <MapleAssetRow
+              title={t('mapleRuntimeTitle')}
+              subtitle={t('mapleRuntimeDesc')}
+              ready={Boolean(mapleAssets?.runtime.ready)}
+              readyText={t('mapleReady')}
+              progressText={mapleRuntimePhaseText}
+              percent={mapleRuntimeState?.progressPercent || 0}
+              active={Boolean(mapleRuntimeState?.active)}
+              bytesLine={
+                mapleRuntimeState?.active
+                  ? `${((mapleRuntimeState.downloadedBytes || 0) / 1048576).toFixed(0)} MB / ${(
+                      (mapleRuntimeState.totalBytes || 0) / 1048576
+                    ).toFixed(0)} MB`
+                  : ''
+              }
+              speedLine=""
+              error={mapleRuntimeState?.error || null}
+              startLabel={t('mapleInstallBtn')}
+              cancelLabel={t('mapleCancelBtn')}
+              busy={assetBusy !== null}
+              onStart={() => runAssetAction('runtime', ModelServiceAPI.installMapleRuntime)}
+              onCancel={() => runAssetAction('runtime-cancel', ModelServiceAPI.cancelMapleRuntime)}
+              onUninstall={
+                mapleAssets?.runtime.deletable
+                  ? () => runAssetAction('runtime-delete', ModelServiceAPI.deleteMapleRuntime)
+                  : undefined
+              }
+              t={t}
             />
+            <MapleAssetRow
+              title={t('mapleModelTitle')}
+              subtitle={t('mapleModelDesc')}
+              ready={Boolean(mapleAssets?.model.ready)}
+              readyText={t('mapleReady')}
+              progressText={mapleModelPhaseText}
+              percent={mapleDownloadState?.progressPercent || 0}
+              active={Boolean(mapleDownloadState?.active)}
+              bytesLine={mapleModelMeta.bytesLine}
+              speedLine={mapleModelMeta.speedLine}
+              error={mapleDownloadState?.error || null}
+              startLabel={t('mapleDownloadBtn')}
+              cancelLabel={t('mapleCancelBtn')}
+              busy={assetBusy !== null}
+              onStart={() => runAssetAction('model', ModelServiceAPI.downloadMapleModel)}
+              onCancel={() => runAssetAction('model-cancel', ModelServiceAPI.cancelMapleModel)}
+              onUninstall={() => runAssetAction('model-delete', ModelServiceAPI.deleteMapleModel)}
+              t={t}
+            />
+          </div>
+        ) : isQwenQa ? (
+          <div className="space-y-2">
+            <SharedAssetRow
+              title={t('mapleRuntimeTitle')}
+              subtitle={t('qwenQaSharedRuntime')}
+              ready={Boolean(qwenQaAssets?.runtime.ready)}
+              readyText={t('mapleReady')}
+              missingText={t('qwenQaRuntimeMissing')}
+            />
+            <MapleAssetRow
+              title={t('qwenQaModelTitle')}
+              subtitle={t('qwenQaModelDesc')}
+              ready={Boolean(qwenQaAssets?.model.ready)}
+              readyText={t('mapleReady')}
+              progressText={
+                qwenQaDownloadState?.active
+                  ? qwenQaDownloadState.phase === 'listing'
+                    ? t('qwenQaPhaseListing')
+                    : t('maplePhaseDownloading')
+                  : ''
+              }
+              percent={qwenQaDownloadState?.progressPercent || 0}
+              active={Boolean(qwenQaDownloadState?.active)}
+              bytesLine={qwenQaModelMeta.bytesLine}
+              speedLine={qwenQaModelMeta.speedLine}
+              error={qwenQaDownloadState?.error || null}
+              startLabel={t('mapleDownloadBtn')}
+              cancelLabel={t('mapleCancelBtn')}
+              busy={assetBusy !== null}
+              onStart={() => runAssetAction('qwen-model', ModelServiceAPI.downloadQwenQaModel)}
+              onCancel={() => runAssetAction('qwen-cancel', ModelServiceAPI.cancelQwenQaModel)}
+              onUninstall={() => runAssetAction('qwen-delete', ModelServiceAPI.deleteQwenQaModel)}
+              t={t}
+            />
+          </div>
+        ) : localChecksOk ? (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex-shrink-0">
+                <Check className="w-3.5 h-3.5" />
+                <span>{t('chatModelReadyDir')}</span>
+              </span>
+              <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 truncate">
+                {isMference ? svcMferenceProjectDir : svcProjectDir}
+              </span>
+            </div>
             <button
               type="button"
-              onClick={handleBrowseDirectory}
-              disabled={svcBusy !== null}
-              title={t('modelServicePathBrowse')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 border border-black/10 dark:border-white/10 text-xs font-medium transition-all active:scale-95 disabled:opacity-50 cursor-pointer flex-shrink-0"
+              onClick={() => setAdvancedOpen(true)}
+              className="text-[10px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 underline-offset-2 hover:underline flex-shrink-0 cursor-pointer"
             >
-              <FolderOpen className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-              <span>{t('modelServicePathBrowse')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleSvcPathApply}
-              disabled={svcBusy !== null || !(isMference ? svcMferenceProjectDir.trim() : svcProjectDir.trim())}
-              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 active:scale-95 disabled:opacity-50 text-white text-xs font-medium transition-all flex-shrink-0"
-            >
-              {svcBusy === 'path' ? t('modelServicePathApplying') : t('modelServicePathApply')}
+              {t('chatModelEditDir')}
             </button>
           </div>
-        </>
-      )}
-
-      {/* 服务监听端口 */}
-      <div className="mb-1.5">
-        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-          {t('svcPortLabel')}
-        </label>
-        <input
-          type="number"
-          min={1024}
-          max={65535}
-          value={
-            isMaple
-              ? (svcForm.maplePort ?? 1242)
-              : isQwenQa
-              ? (svcForm.qwenQaPort ?? 1243)
-              : isMference
-              ? (svcForm.mferencePort ?? 1241)
-              : (svcForm.port ?? 1235)
-          }
-          onChange={(e) => {
-            const val = Number(e.target.value);
-            if (isMaple) setSvcForm({ ...svcForm, maplePort: val || 1242 });
-            else if (isQwenQa) setSvcForm({ ...svcForm, qwenQaPort: val || 1243 });
-            else if (isMference) setSvcForm({ ...svcForm, mferencePort: val || 1241 });
-            else setSvcForm({ ...svcForm, port: val || 1235 });
-          }}
-          className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#f1f3f7] font-mono focus:outline-none focus:border-amber-500"
-        />
+        ) : (
+          <div className="space-y-2">
+            <div className="text-[11px] text-amber-700 dark:text-amber-400">
+              {viewingLocalStatus && !viewingLocalStatus.checks.repo
+                ? t('modelServiceCheckRepo')
+                : viewingLocalStatus && !viewingLocalStatus.checks.binary
+                ? t('modelServiceCheckBinary')
+                : t('modelServiceCheckModel')}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={isMference ? svcMferenceProjectDir : svcProjectDir}
+                onChange={(e) => {
+                  if (isMference) setSvcMferenceProjectDir(e.target.value);
+                  else setSvcProjectDir(e.target.value);
+                }}
+                placeholder={isMference ? SVC_DEFAULT_MFERENCE_DIR : SVC_DEFAULT_PROJECT_DIR}
+                className="flex-1 bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] font-mono focus:outline-none focus:border-blue-500"
+              />
+              <button
+                type="button"
+                onClick={handleBrowseDirectory}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 border border-black/10 dark:border-white/10 text-[11px] font-medium transition-all cursor-pointer flex-shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-zinc-500" />
+                <span>{t('modelServicePathBrowse')}</span>
+              </button>
+            </div>
+            {viewingLocalStatus?.projectUrl && (
+              <button
+                type="button"
+                onClick={() => openExternalUrl(viewingLocalStatus.projectUrl)}
+                className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>{t('modelServiceOpenProjectPage')}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* 前置资源区 */}
-      {isMaple ? (
-        <div className="mt-1 space-y-2">
-          <MapleAssetRow
-            title={t('mapleRuntimeTitle')}
-            subtitle={t('mapleRuntimeDesc')}
-            ready={Boolean(mapleAssets?.runtime.ready)}
-            readyText={t('mapleReady')}
-            progressText={mapleRuntimePhaseText}
-            percent={mapleRuntimeState?.progressPercent || 0}
-            active={Boolean(mapleRuntimeState?.active)}
-            bytesLine={
-              mapleRuntimeState?.active
-                ? `${((mapleRuntimeState.downloadedBytes || 0) / 1048576).toFixed(0)} MB / ${(
-                    (mapleRuntimeState.totalBytes || 0) / 1048576
-                  ).toFixed(0)} MB`
-                : ''
-            }
-            speedLine=""
-            error={mapleRuntimeState?.error || null}
-            startLabel={t('mapleInstallBtn')}
-            cancelLabel={t('mapleCancelBtn')}
-            busy={mapleBusy !== null}
-            onStart={() => runAssetAction(setMapleBusy, 'runtime', ModelServiceAPI.installMapleRuntime)}
-            onCancel={() => runAssetAction(setMapleBusy, 'runtime-cancel', ModelServiceAPI.cancelMapleRuntime)}
-          />
-          <MapleAssetRow
-            title={t('mapleModelTitle')}
-            subtitle={t('mapleModelDesc')}
-            ready={Boolean(mapleAssets?.model.ready)}
-            readyText={t('mapleReady')}
-            progressText={mapleModelPhaseText}
-            percent={mapleDownloadState?.progressPercent || 0}
-            active={Boolean(mapleDownloadState?.active)}
-            bytesLine={mapleModelMeta.bytesLine}
-            speedLine={mapleModelMeta.speedLine}
-            error={mapleDownloadState?.error || null}
-            startLabel={t('mapleDownloadBtn')}
-            cancelLabel={t('mapleCancelBtn')}
-            busy={mapleBusy !== null}
-            onStart={() => runAssetAction(setMapleBusy, 'model', ModelServiceAPI.downloadMapleModel)}
-            onCancel={() => runAssetAction(setMapleBusy, 'model-cancel', ModelServiceAPI.cancelMapleModel)}
-          />
-          <div className="text-[10px] text-zinc-500 dark:text-zinc-400 break-all">
-            {t('mapleRuntimeDirLabel')}: <span className="font-mono">{mapleAssets?.runtime.dir || '—'}</span>
-          </div>
-          <div className="text-[10px] text-zinc-500 dark:text-zinc-400 break-all">
-            {t('mapleModelDirLabel')}: <span className="font-mono">{mapleAssets?.model.dir || '—'}</span>
-          </div>
-        </div>
-      ) : isQwenQa ? (
-        <div className="mt-1 space-y-2">
-          <SharedAssetRow
-            title={t('mapleRuntimeTitle')}
-            subtitle={t('qwenQaSharedRuntime')}
-            ready={Boolean(qwenQaAssets?.runtime.ready)}
-            readyText={t('mapleReady')}
-            missingText={t('qwenQaRuntimeMissing')}
-          />
-          <MapleAssetRow
-            title={t('qwenQaModelTitle')}
-            subtitle={t('qwenQaModelDesc')}
-            ready={Boolean(qwenQaAssets?.model.ready)}
-            readyText={t('mapleReady')}
-            progressText={
-              qwenQaDownloadState?.active
-                ? qwenQaDownloadState.phase === 'listing'
-                  ? t('qwenQaPhaseListing')
-                  : t('maplePhaseDownloading')
-                : ''
-            }
-            percent={qwenQaDownloadState?.progressPercent || 0}
-            active={Boolean(qwenQaDownloadState?.active)}
-            bytesLine={qwenQaModelMeta.bytesLine}
-            speedLine={qwenQaModelMeta.speedLine}
-            error={qwenQaDownloadState?.error || null}
-            startLabel={t('mapleDownloadBtn')}
-            cancelLabel={t('mapleCancelBtn')}
-            busy={qwenQaBusy !== null}
-            onStart={() => runAssetAction(setQwenQaBusy, 'model', ModelServiceAPI.downloadQwenQaModel)}
-            onCancel={() => runAssetAction(setQwenQaBusy, 'model-cancel', ModelServiceAPI.cancelQwenQaModel)}
-          />
+      {/* 4. 统一对话设置（全部 5 个模型 100% 一致：上下文 / 温度 / 系统提示词） */}
+      <div className="space-y-3 pt-1">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
-              {t('qwenQaPromptCache')}
+              {t('maxContextLabel')}
             </label>
             <select
-              value={svcForm.qwenQaPromptCacheSize ?? 2}
-              onChange={(e) => setSvcForm({ ...svcForm, qwenQaPromptCacheSize: Number(e.target.value) })}
-              className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#f1f3f7] focus:outline-none focus:border-amber-500 cursor-pointer"
+              value={currentChat.maxContext}
+              onChange={(e) => updateCurrentChat({ maxContext: Number(e.target.value) })}
+              className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none cursor-pointer"
             >
-              {[1, 2, 4, 8].map((v) => (
+              {(CONTEXT_OPTIONS[viewingProvider].includes(currentChat.maxContext)
+                ? CONTEXT_OPTIONS[viewingProvider]
+                : [...CONTEXT_OPTIONS[viewingProvider], currentChat.maxContext].sort((a, b) => a - b)
+              ).map((v) => (
                 <option key={v} value={v}>
-                  {v}
+                  {formatContextOption(v)}
                 </option>
               ))}
             </select>
           </div>
-          <div className="text-[10px] text-zinc-500 dark:text-zinc-400 break-all">
-            {t('qwenQaModelDirLabel')}: <span className="font-mono">{qwenQaAssets?.model.dir || '—'}</span>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                {t('temperatureLabel')}
+              </label>
+              <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400">
+                {Number(currentChat.temperature ?? defaultTemp).toFixed(2)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={2}
+              step={0.05}
+              value={currentChat.temperature ?? defaultTemp}
+              onChange={(e) => updateCurrentChat({ temperature: Number(e.target.value) })}
+              className="w-full accent-blue-600 cursor-pointer"
+            />
+            <div className="flex flex-wrap gap-1 mt-1">
+              {[
+                { val: 0.0, label: t('chatModelTempPrecise') },
+                { val: 0.7, label: t('chatModelTempBalanced') },
+                { val: defaultTemp, label: `${t('chatModelTempDefault')} ${defaultTemp}` },
+                { val: 1.5, label: t('chatModelTempCreative') },
+              ]
+                .filter((p, idx, arr) => arr.findIndex((x) => x.val === p.val) === idx)
+                .map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => updateCurrentChat({ temperature: preset.val })}
+                    className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors cursor-pointer ${
+                      Math.abs((currentChat.temperature ?? defaultTemp) - preset.val) < 0.001
+                        ? 'bg-blue-500/10 border-blue-500/40 text-blue-600 dark:text-blue-400 font-medium'
+                        : 'bg-black/[0.03] dark:bg-white/[0.04] border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+            </div>
           </div>
         </div>
-      ) : (
-        currentEngineStatus &&
-        (!currentEngineStatus.checks.repo ||
-          !currentEngineStatus.checks.binary ||
-          !currentEngineStatus.checks.model) && (
-          <div className="mt-1 rounded-lg border border-black/10 dark:border-white/10 bg-[#f6f8fa] dark:bg-[#18191c] px-2.5 py-2">
-            <div className="text-[10px] text-zinc-500 dark:text-zinc-400 mb-1.5">
-              {!currentEngineStatus.checks.repo
-                ? t('modelServiceCheckRepo')
-                : !currentEngineStatus.checks.binary
-                ? t('modelServiceCheckBinary')
-                : t('modelServiceCheckModel')}
-            </div>
-            <button
-              type="button"
-              onClick={() => openExternalUrl(currentEngineStatus.projectUrl)}
-              className="flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-            >
-              <ExternalLink className="w-3 h-3" />
-              <span>{t('modelServiceOpenProjectPage')}</span>
-            </button>
-          </div>
-        )
-      )}
 
-      {svcMsg && (
+        <div>
+          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+            {t('systemPromptLabel')}
+          </label>
+          <textarea
+            rows={2}
+            value={currentChat.systemPrompt ?? ''}
+            onChange={(e) => updateCurrentChat({ systemPrompt: e.target.value })}
+            placeholder={
+              isDeepSeek
+                ? t('systemPromptPlaceholderDeepSeek')
+                : isQwenQa
+                ? t('systemPromptPlaceholderQwenQa')
+                : isMaple
+                ? t('systemPromptPlaceholderMaple')
+                : isMference
+                ? t('systemPromptPlaceholderMference')
+                : t('systemPromptPlaceholderLocal')
+            }
+            className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none resize-none leading-relaxed"
+          />
+        </div>
+      </div>
+
+      {msg && (
         <div
-          className={`mt-1 text-[11px] ${
-            svcMsg.isError ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400 font-medium'
+          className={`text-[11px] ${
+            msg.isError ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400 font-medium'
           }`}
         >
-          {svcMsg.text}
+          {msg.text}
         </div>
       )}
 
-      {/* 运行参数区 */}
-      <div className="mt-3">
-        {!isQwenQa && (
-          <div className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
-            {t('modelServiceParamsTitle')}
-          </div>
-        )}
+      {/* 5. 统一底部主操作按钮 + 恢复默认 */}
+      <ServicePrimaryButton
+        accent="blue"
+        loading={busy === 'confirm'}
+        disabled={busy !== null}
+        onClick={handleConfirm}
+      >
+        {busy === 'confirm'
+          ? t('modelServiceApplying')
+          : isSwitching
+          ? t('chatModelSaveAndSwitch')
+          : t('saveSettings')}
+      </ServicePrimaryButton>
 
-        {isMaple ? (
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('mapleFlashHeadLabel')}
-              </label>
-              <select
-                value={svcForm.mapleFlashHead === false ? 'off' : 'on'}
-                onChange={(e) => setSvcForm({ ...svcForm, mapleFlashHead: e.target.value === 'on' })}
-                className={selectCls}
-              >
-                <option value="on">{t('mapleFlashHeadOn')}</option>
-                <option value="off">{t('mapleFlashHeadOff')}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('maplePromptCacheLabel')}
-              </label>
-              <select
-                value={svcForm.maplePromptCacheSize ?? 4}
-                onChange={(e) => setSvcForm({ ...svcForm, maplePromptCacheSize: Number(e.target.value) })}
-                className={selectCls}
-              >
-                {[1, 2, 4, 8, 16].map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('maplePrefillStepLabel')}
-              </label>
-              <select
-                value={svcForm.maplePrefillStepSize ?? 2048}
-                onChange={(e) => setSvcForm({ ...svcForm, maplePrefillStepSize: Number(e.target.value) })}
-                className={selectCls}
-              >
-                {[512, 1024, 2048, 4096].map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        ) : isQwenQa ? null : isMference ? (
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('svcMaxContextLabel')}
-              </label>
-              <select
-                value={svcForm.mferenceMaxContext ?? 32768}
-                onChange={(e) => setSvcForm({ ...svcForm, mferenceMaxContext: Number(e.target.value) })}
-                className={selectCls}
-              >
-                {[4096, 8192, 16384, 32768, 65536, 128000, 262144].map((v) => (
-                  <option key={v} value={v}>
-                    {v >= 1024 ? `${Math.round(v / 1024)}K` : v}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('svcShadowBudgetLabel')}
-              </label>
-              <select
-                value={svcForm.mferenceShadowBudget ?? 4}
-                onChange={(e) => setSvcForm({ ...svcForm, mferenceShadowBudget: Number(e.target.value) })}
-                className={selectCls}
-              >
-                <option value={0}>{t('svcShadowOff')}</option>
-                <option value={1}>1</option>
-                <option value={2}>2</option>
-                <option value={3}>3</option>
-                <option value={4}>{t('svcShadowRecommended')}</option>
-                <option value={6}>6</option>
-                <option value={8}>{t('svcShadowMax')}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('svcPromptCacheLabel')}
-              </label>
-              <select
-                value={svcForm.mferencePromptCacheMode ?? 'multi-prefix'}
-                onChange={(e) =>
-                  setSvcForm({
-                    ...svcForm,
-                    mferencePromptCacheMode: e.target.value as ModelServiceConfig['mferencePromptCacheMode'],
-                  })
-                }
-                className={selectCls}
-              >
-                <option value="multi-prefix">{t('svcPromptCacheMulti')}</option>
-                <option value="single-prefix">{t('svcPromptCacheSingle')}</option>
-                <option value="off">{t('svcPromptCacheOff')}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('svcVerifyLabel')}
-              </label>
-              <select
-                value={svcForm.mferenceVerify ?? 'auto'}
-                onChange={(e) =>
-                  setSvcForm({
-                    ...svcForm,
-                    mferenceVerify: e.target.value as ModelServiceConfig['mferenceVerify'],
-                  })
-                }
-                className={selectCls}
-              >
-                <option value="auto">{t('svcVerifyAuto')}</option>
-                <option value="full-sha256">{t('svcVerifyFull')}</option>
-                <option value="trusted-receipt">{t('svcVerifyTrusted')}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('svcPrefillChunkMferenceLabel')}
-              </label>
-              <select
-                value={svcForm.mferencePrefillChunk ?? 'auto'}
-                onChange={(e) => setSvcForm({ ...svcForm, mferencePrefillChunk: e.target.value })}
-                className={selectCls}
-              >
-                <option value="auto">{t('svcPrefillChunkAutoRecommended')}</option>
-                <option value="512">512</option>
-                <option value="1024">1024</option>
-                <option value="2048">2048</option>
-                <option value="4096">4096</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                {t('svcQueueLimitLabel')}
-              </label>
-              <select
-                value={svcForm.mferenceQueueLimit ?? 4}
-                onChange={(e) => setSvcForm({ ...svcForm, mferenceQueueLimit: Number(e.target.value) })}
-                className={selectCls}
-              >
-                <option value={1}>{t('svcQueueSingle')}</option>
-                <option value={2}>2</option>
-                <option value={4}>{t('svcQueueDefault')}</option>
-                <option value={8}>8</option>
-                <option value={16}>16</option>
-              </select>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcMaxContextLabel')}
-                </label>
-                <select
-                  value={svcForm.maxContext ?? 16384}
-                  onChange={(e) => setSvcForm({ ...svcForm, maxContext: Number(e.target.value) })}
-                  className={selectCls}
-                >
-                  {[4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144].map((v) => (
-                    <option key={v} value={v}>
-                      {v >= 1024 ? `${v / 1024}K` : v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcExpertSlotsLabel')}
-                </label>
-                <select
-                  value={svcForm.expertCacheSlots ?? 32}
-                  onChange={(e) => setSvcForm({ ...svcForm, expertCacheSlots: Number(e.target.value) })}
-                  className={selectCls}
-                >
-                  {[8, 16, 24, 32].map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcExpertPolicyLabel')}
-                </label>
-                <select
-                  value={svcForm.expertCachePolicy ?? 'lfu'}
-                  onChange={(e) =>
-                    setSvcForm({ ...svcForm, expertCachePolicy: e.target.value as 'lfu' | 'lru' })
-                  }
-                  className={selectCls}
-                >
-                  <option value="lfu">LFU</option>
-                  <option value="lru">LRU</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcPrefillLabel')}
-                </label>
-                <select
-                  value={svcForm.prefill ?? 'on'}
-                  onChange={(e) =>
-                    setSvcForm({ ...svcForm, prefill: e.target.value as ModelServiceConfig['prefill'] })
-                  }
-                  className={selectCls}
-                >
-                  <option value="on">{t('svcToggleOn')}</option>
-                  <option value="off">{t('svcToggleOff')}</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcPrefillChunkLabel')}
-                </label>
-                <select
-                  value={svcForm.prefillChunkTokens ?? 'auto'}
-                  onChange={(e) =>
-                    setSvcForm({
-                      ...svcForm,
-                      prefillChunkTokens: e.target.value as ModelServiceConfig['prefillChunkTokens'],
-                    })
-                  }
-                  className={selectCls}
-                >
-                  <option value="auto">auto</option>
-                  <option value="256">256</option>
-                  <option value="128">128</option>
-                  <option value="64">64</option>
-                  <option value="32">32</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcVisionLabel')}
-                </label>
-                <select
-                  value={svcForm.visionResidency ?? 'on-demand'}
-                  onChange={(e) =>
-                    setSvcForm({
-                      ...svcForm,
-                      visionResidency: e.target.value as ModelServiceConfig['visionResidency'],
-                    })
-                  }
-                  className={selectCls}
-                >
-                  <option value="on-demand">on-demand</option>
-                  <option value="keep-ready">keep-ready</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcPromptCacheLabel')}
-                </label>
-                <select
-                  value={svcForm.promptCacheMode ?? 'single-prefix'}
-                  onChange={(e) =>
-                    setSvcForm({
-                      ...svcForm,
-                      promptCacheMode: e.target.value as ModelServiceConfig['promptCacheMode'],
-                    })
-                  }
-                  className={selectCls}
-                >
-                  <option value="single-prefix">single-prefix</option>
-                  <option value="off">off</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcThinkingLabel')}
-                </label>
-                <select
-                  value={svcForm.thinking ?? 'default'}
-                  onChange={(e) =>
-                    setSvcForm({ ...svcForm, thinking: e.target.value as ModelServiceConfig['thinking'] })
-                  }
-                  className={selectCls}
-                >
-                  <option value="default">default</option>
-                  <option value="on">on</option>
-                  <option value="off">off</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  {t('svcRdadviseLabel')}
-                </label>
-                <select
-                  value={svcForm.rdadvise ?? 'adaptive'}
-                  onChange={(e) =>
-                    setSvcForm({ ...svcForm, rdadvise: e.target.value as ModelServiceConfig['rdadvise'] })
-                  }
-                  className={selectCls}
-                >
-                  <option value="adaptive">adaptive</option>
-                  <option value="bounded">bounded</option>
-                  <option value="default">default</option>
-                  <option value="off">off</option>
-                </select>
-              </div>
-            </div>
-            <label className="mt-2.5 flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={svcForm.allowUnbackedContext ?? false}
-                onChange={(e) => setSvcForm({ ...svcForm, allowUnbackedContext: e.target.checked })}
-                className="w-3.5 h-3.5 accent-amber-600 cursor-pointer"
-              />
-              <span className="text-[11px] text-zinc-600 dark:text-zinc-300">
-                {t('svcAllowUnbackedLabel')}
-              </span>
-            </label>
-          </>
-        )}
+      <ServiceFooterBar onReset={handleReset} t={t} />
 
-        <button
-          type="button"
-          onClick={handleSvcApplyParams}
-          disabled={svcBusy !== null}
-          className="mt-2.5 w-full px-2 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 active:scale-[0.98] disabled:opacity-50 text-white text-xs font-medium transition-all cursor-pointer"
-        >
-          {svcBusy === 'apply' ? t('modelServiceApplying') : t('modelServiceApplyRestart')}
-        </button>
-      </div>
-
-      {/* 运行日志 */}
-      <div className="mt-3">
-        <button
-          type="button"
-          onClick={toggleLogs}
-          className="flex items-center gap-1 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
-        >
-          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${logsOpen ? 'rotate-180' : ''}`} />
-          {t('modelServiceLogs')}
-        </button>
-        {logsOpen && (
-          <pre className="mt-1.5 max-h-40 overflow-y-auto bg-zinc-100 dark:bg-[#151619] border border-black/10 dark:border-[#2d3038] rounded-lg p-2 text-[10px] leading-relaxed font-mono text-zinc-600 dark:text-[#abb0bc] whitespace-pre-wrap break-all">
-            {logLines && logLines.length > 0 ? logLines.join('\n') : t('modelServiceLogEmpty')}
-          </pre>
-        )}
-      </div>
-
-      <CardResetButton onClick={handleReset} t={t} />
-    </div>
+      {/* 6. 单一默认折叠的「高级选项」抽屉 */}
+      <ChatModelAdvancedDrawer
+        open={advancedOpen}
+        onToggleOpen={() => setAdvancedOpen((v) => !v)}
+        viewingProvider={viewingProvider}
+        projectDir={isMference ? svcMferenceProjectDir : svcProjectDir}
+        onProjectDirChange={(val) => {
+          if (isMference) setSvcMferenceProjectDir(val);
+          else setSvcProjectDir(val);
+        }}
+        projectDirPlaceholder={isMference ? SVC_DEFAULT_MFERENCE_DIR : SVC_DEFAULT_PROJECT_DIR}
+        onBrowseDirectory={handleBrowseDirectory}
+        port={currentPort}
+        onPortChange={setCurrentPort}
+        allowUnbackedContext={Boolean(svcForm.allowUnbackedContext)}
+        onAllowUnbackedContextChange={(val) => setSvcForm((prev) => ({ ...prev, allowUnbackedContext: val }))}
+        idleUnloadMin={Number(svcForm.idleUnloadMin ?? 30)}
+        onIdleUnloadMinChange={(val) => setSvcForm((prev) => ({ ...prev, idleUnloadMin: val }))}
+        mferenceReasoningEffort={mferenceConfig.reasoningEffort}
+        onMferenceReasoningEffortChange={(val) => setMferenceConfig((prev) => ({ ...prev, reasoningEffort: val }))}
+        deepseekBaseUrl={deepseekConfig.baseUrl}
+        onDeepSeekBaseUrlChange={(val) => setDeepSeekConfig((prev) => ({ ...prev, baseUrl: val }))}
+        deepseekCustomModelId={dsCustomModelId}
+        onDeepSeekCustomModelIdChange={setDsCustomModelId}
+        deepseekReasoningEffort={deepseekConfig.reasoningEffort}
+        onDeepSeekReasoningEffortChange={(val) => setDeepSeekConfig((prev) => ({ ...prev, reasoningEffort: val }))}
+        logsOpen={logsOpen}
+        logLines={logLines}
+        onToggleLogs={toggleLogs}
+        busy={busy !== null}
+        t={t}
+      />
+    </ServiceCard>
   );
 };

@@ -6,8 +6,24 @@ import https from 'https';
 import { performance } from 'perf_hooks';
 import { wikiService, onRagStageChange } from './wiki_service.js';
 import { lookupRequest, noteForwardedRequest, noteChatForward } from './ttf_log.js';
-import { ttfService } from './ttf_service.js';
+import { ttfService, PROVIDER_TO_ENGINE } from './ttf_service.js';
 import { mediaService } from './media_service.js';
+import { resolveWireModel, applyThinkingProtocol } from './model_protocol.js';
+import {
+  CALIBRATION_PROVIDERS,
+  createDefaultCalibrationFactors,
+  normalizeBudgetProvider,
+  supportsVisionForProvider,
+  computePromptBudget,
+  updateCalibrationFactor,
+  applyCalibration,
+  estimateTextTokens,
+  estimateHistoryTokens,
+  selectActiveContextMessages,
+  truncateTextToTokenBudget,
+} from './context_budget.js';
+
+export { estimateTextTokens, estimateHistoryTokens };
 
 const HOME = os.homedir();
 const DATA_DIR =
@@ -27,53 +43,8 @@ try {
 }
 
 // ============================================================================
-// Token Estimation & Sliding Window Helpers (ported from token.ts & chatTurn.ts)
+// Grounding Prompt & Session Title Helpers
 // ============================================================================
-
-export function estimateTextTokens(text, provider = 'local') {
-  if (!text || typeof text !== 'string') return 0;
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-
-  const cjkMatches = trimmed.match(/[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]/g);
-  const cjkCount = cjkMatches ? cjkMatches.length : 0;
-  const nonCjkLength = trimmed.length - cjkCount;
-
-  if (provider === 'deepseek') {
-    const cjkTokens = Math.ceil(cjkCount * 0.6);
-    const nonCjkTokens = Math.ceil(nonCjkLength / 3.5);
-    return Math.max(1, cjkTokens + nonCjkTokens);
-  } else if (provider === 'mference') {
-    const cjkTokens = Math.ceil(cjkCount * 0.62);
-    const nonCjkTokens = Math.ceil(nonCjkLength / 3.6);
-    return Math.max(1, cjkTokens + nonCjkTokens);
-  } else {
-    const cjkTokens = Math.ceil(cjkCount * 0.75);
-    const nonCjkTokens = Math.ceil(nonCjkLength / 3.8);
-    return Math.max(1, cjkTokens + nonCjkTokens);
-  }
-}
-
-export function estimateHistoryTokens(messages, systemPrompt = '', provider = 'local') {
-  let total = 0;
-  if (systemPrompt && typeof systemPrompt === 'string' && systemPrompt.trim()) {
-    total += estimateTextTokens(systemPrompt.trim(), provider) + 4;
-  }
-  if (!messages || !Array.isArray(messages)) return total;
-
-  for (const msg of messages) {
-    if (!msg) continue;
-    if (msg.role === 'user' || msg.role === 'assistant') {
-      const text = msg.content || '';
-      total += estimateTextTokens(text, provider) + 4;
-      if (Array.isArray(msg.images) && msg.images.length > 0) {
-        const perImageTokens = provider === 'deepseek' ? 1400 : 576;
-        total += msg.images.length * perImageTokens;
-      }
-    }
-  }
-  return total;
-}
 
 export function buildGroundingPrompt(promptContext, question, lang = 'zh') {
   if (lang === 'en') {
@@ -135,13 +106,7 @@ class SessionService {
     this.sessions = [];
     this.mainSessionId = null;
     this.settings = null;
-    this.calibrationFactors = {
-      ttf: 1.0,
-      mference: 1.0,
-      custom: 1.0,
-      local: 1.0,
-      deepseek: 1.0,
-    };
+    this.calibrationFactors = createDefaultCalibrationFactors();
 
     /** @type {Map<string, { sessionId: string, messageId: string, abortController: AbortController, liveTokens: number }>} */
     this.activeTurns = new Map();
@@ -169,55 +134,31 @@ class SessionService {
     }, 15000);
   }
 
-  applyTokenCalibration(tokens, provider = 'local') {
-    const factor = this.calibrationFactors[provider] || this.calibrationFactors.local || 1.0;
-    return Math.max(0, Math.round(tokens * factor));
+  applyTokenCalibration(tokens, provider = 'ttf') {
+    return applyCalibration(tokens, provider, this.calibrationFactors);
   }
 
-  setTokenCalibration(realTokens, rawEstimatedTokens, provider = 'local') {
-    if (!(realTokens > 0) || !(rawEstimatedTokens > 0)) return;
-    const ratio = realTokens / rawEstimatedTokens;
-    const clamped = Math.min(2.5, Math.max(0.5, ratio));
-    this.calibrationFactors[provider] = clamped;
-    if (provider === 'ttf' || provider === 'mference') {
-      this.calibrationFactors.local = clamped;
-    }
+  setTokenCalibration(realTokens, rawEstimatedTokens, provider = 'ttf') {
+    const key = normalizeBudgetProvider(provider);
+    this.calibrationFactors[key] = updateCalibrationFactor(
+      this.calibrationFactors[key],
+      realTokens,
+      rawEstimatedTokens
+    );
   }
 
   buildWireMessages(historyMessages, userMessage, promptToSend, opts = {}) {
     const currentTurnUser = { ...userMessage, content: promptToSend };
-    if (!opts.maxContext) {
-      return [...historyMessages, currentTurnUser];
-    }
+    const fullList = [...historyMessages, currentTurnUser];
+    if (!opts.maxContext) return fullList;
 
-    const { systemPrompt = '', maxContext, maxTokens = 8192, provider = 'local' } = opts;
-    const availablePromptBudget = Math.max(1024, maxContext - maxTokens);
-    const triggerThreshold = Math.floor(availablePromptBudget * 0.85);
-    const targetThreshold = Math.floor(availablePromptBudget * 0.70);
-
-    let candidateHistory = [...historyMessages];
-    let fullCandidate = [...candidateHistory, currentTurnUser];
-    let currentTokens = this.applyTokenCalibration(
-      estimateHistoryTokens(fullCandidate, systemPrompt, provider),
-      provider
-    );
-
-    if (currentTokens <= triggerThreshold) {
-      return fullCandidate;
-    }
-
-    while (candidateHistory.length >= 2 && currentTokens > targetThreshold) {
-      const removeCount =
-        candidateHistory[0]?.role === 'user' && candidateHistory[1]?.role === 'assistant' ? 2 : 1;
-      candidateHistory = candidateHistory.slice(removeCount);
-      fullCandidate = [...candidateHistory, currentTurnUser];
-      currentTokens = this.applyTokenCalibration(
-        estimateHistoryTokens(fullCandidate, systemPrompt, provider),
-        provider
-      );
-    }
-
-    return fullCandidate;
+    return selectActiveContextMessages(fullList, {
+      systemPrompt: opts.systemPrompt,
+      maxContext: opts.maxContext,
+      maxTokens: opts.maxTokens,
+      provider: opts.provider,
+      calibrationFactors: this.calibrationFactors,
+    });
   }
 
   createNewSessionObject(title = '新对话') {
@@ -420,10 +361,14 @@ class SessionService {
       }
 
       if (parsed?.calibrationFactors && typeof parsed.calibrationFactors === 'object') {
-        this.calibrationFactors = {
-          ...this.calibrationFactors,
-          ...parsed.calibrationFactors,
-        };
+        const nextFactors = createDefaultCalibrationFactors();
+        for (const k of CALIBRATION_PROVIDERS) {
+          const v = parsed.calibrationFactors[k];
+          if (typeof v === 'number' && v >= 0.5 && v <= 2.5) {
+            nextFactors[k] = v;
+          }
+        }
+        this.calibrationFactors = nextFactors;
       }
       this.flushSync();
     } catch (err) {
@@ -522,21 +467,44 @@ class SessionService {
   }
 
   /**
-   * Returns the authoritative set of all media filenames currently referenced across all sessions.
+   * Returns the authoritative set of all media filenames currently referenced across all sessions
+   * (both structured msg.images arrays and any /api/media/<name> links inside message content).
    */
   getReferencedMediaFilenames() {
     const referenced = new Set();
+    const inlineMediaRe = /\/api\/media\/([a-zA-Z0-9_\-\.]+)/g;
     for (const s of this.sessions) {
       if (!Array.isArray(s.messages)) continue;
       for (const m of s.messages) {
-        if (!Array.isArray(m.images)) continue;
-        for (const imgUrl of m.images) {
-          const fname = mediaService.extractFilename(imgUrl);
-          if (fname) referenced.add(fname);
+        if (Array.isArray(m.images)) {
+          for (const imgUrl of m.images) {
+            const fname = mediaService.extractFilename(imgUrl);
+            if (fname) referenced.add(fname);
+          }
+        }
+        if (typeof m.content === 'string' && m.content.includes('/api/media/')) {
+          inlineMediaRe.lastIndex = 0;
+          let match;
+          while ((match = inlineMediaRe.exec(m.content)) !== null) {
+            const fname = mediaService.extractFilename(match[1]);
+            if (fname) referenced.add(fname);
+          }
         }
       }
     }
     return referenced;
+  }
+
+  /** Returns all message IDs currently present across all sessions (for TTS orphan GC). */
+  getAllMessageIds() {
+    const ids = new Set();
+    for (const s of this.sessions) {
+      if (!Array.isArray(s.messages)) continue;
+      for (const m of s.messages) {
+        if (m && typeof m.id === 'string' && m.id) ids.add(m.id);
+      }
+    }
+    return ids;
   }
 
   /**
@@ -794,7 +762,6 @@ class SessionService {
     // DeepSeek 与本地模型同样可用知识库：检索规划由当前 chat model 担任（见 executeTurnPipeline 的 chatModelRef）
     const sessionEnableWiki = targetSession.enableWikiSearch ?? settings.enableWikiSearch ?? false;
     const shouldRunWiki =
-      wikiService.enabled &&
       sessionEnableWiki &&
       wikiService.isOnline &&
       Boolean(textToSend);
@@ -954,12 +921,67 @@ class SessionService {
     let promptToSend = textToSend;
     let foundCitations = [];
 
-    // RAG 检索规划由当前 chat model 担任：DeepSeek 走官方 API，本地走会话设置的引擎端口 + 模型 id
+    // RAG 检索规划由当前 chat model 担任：统一走 resolveWireModel()，避免 qwen-qa / maple 发错 model 字段
     const chatModelRef = isDeepSeek
-      ? { provider: 'deepseek', baseUrl: settings.deepseekBaseUrl, apiKey: settings.deepseekApiKey, model: settings.deepseekModelId || 'deepseek-flash' }
-      : { provider: 'local', port: settings.apiPort, model: settings.model };
+      ? {
+          provider: 'deepseek',
+          baseUrl: settings.deepseekBaseUrl,
+          apiKey: settings.deepseekApiKey,
+          model: resolveWireModel('deepseek', settings.deepseekModelId, ttfService),
+        }
+      : {
+          provider: 'local',
+          port: settings.apiPort,
+          model: resolveWireModel(settings.apiProvider, settings.modelId, ttfService),
+        };
 
-    // 1. Offline Wiki RAG Phase（shouldRunWiki 在轮次入口算好穿进来，避免两处判定漂移）
+    // 本地模型按需唤醒（2A/1B）：首条消息时透明拉起处于 standby 的引擎；
+    // 托管引擎（maple-mlx / qwen-qa）在整轮 RAG 规划 + 流式生成期间锁住闲置释放计时器。
+    const localEngine =
+      !isDeepSeek && !(settings.apiBaseUrl && settings.apiBaseUrl.trim().startsWith('http'))
+        ? PROVIDER_TO_ENGINE[settings.apiProvider] || ttfService.getActiveEngine()
+        : null;
+
+    if (localEngine) {
+      const ensureRes = await ttfService.ensureRunning(localEngine);
+      if (signal.aborted) return;
+      if (!ensureRes.ok) {
+        this.activeTurns.delete(sessionId);
+        const tEnd = Date.now();
+        const closedStages = stages.map((st) =>
+          st.endedAt === undefined
+            ? { ...st, endedAt: tEnd, durationMs: Math.max(0, tEnd - st.startedAt) }
+            : st
+        );
+        const errText =
+          lang === 'en'
+            ? `Failed to start local chat model (${localEngine}): ${ensureRes.error}. Please check its status in Settings → Chat Model.`
+            : `本地聊天模型（${localEngine}）启动失败：${ensureRes.error}。请前往「设置 → 聊天模型」检查资源与状态。`;
+        let finalMsg = null;
+        this.updateMessageInSession(sessionId, assistantMessageId, (m) => {
+          finalMsg = {
+            ...m,
+            isThinking: false,
+            pending: false,
+            stages: closedStages,
+            error: errText,
+          };
+          delete finalMsg.stage;
+          return finalMsg;
+        });
+        this.flushSync();
+        this.broadcast('turn-finished', {
+          sessionId,
+          messageId: assistantMessageId,
+          message: finalMsg,
+        });
+        return;
+      }
+      ttfService.beginRequest(localEngine);
+    }
+
+    try {
+      // 1. Offline Wiki RAG Phase（shouldRunWiki 在轮次入口算好穿进来，避免两处判定漂移）
     if (shouldRunWiki) {
       const unsubscribeStage = onRagStageChange(({ stage, detail, at }) => {
         if (signal.aborted) return;
@@ -1072,7 +1094,83 @@ class SessionService {
       citations: foundCitations.length > 0 ? foundCitations : undefined,
     });
 
-    // 3. Build Wire Messages (with Sliding Window Context Pruning)
+    // 3. Budget Protection (3A) & Build Wire Messages (with Sliding Window Pruning)
+    const { availablePromptBudget, maxContext: effectiveMaxContext } = computePromptBudget(
+      settings.maxContext,
+      settings.maxTokens
+    );
+    const bareSingleTurnTokens = this.applyTokenCalibration(
+      estimateHistoryTokens([userMessage], settings.systemPrompt, settings.apiProvider),
+      settings.apiProvider
+    );
+    if (bareSingleTurnTokens > availablePromptBudget) {
+      const tEnd = Date.now();
+      const closedStages = stages.map((st) =>
+        st.endedAt === undefined
+          ? { ...st, endedAt: tEnd, durationMs: Math.max(0, tEnd - st.startedAt) }
+          : st
+      );
+      const errText =
+        lang === 'en'
+          ? `Current message (~${bareSingleTurnTokens.toLocaleString()} tokens) exceeds the available input budget (${availablePromptBudget.toLocaleString()} tokens of ${Math.round(effectiveMaxContext / 1024)}K window). Please shorten it, raise the context window, or switch models.`
+          : `当前内容（约 ${bareSingleTurnTokens.toLocaleString()} tokens）超过当前模型可用输入预算（${availablePromptBudget.toLocaleString()} tokens / ${Math.round(effectiveMaxContext / 1024)}K 窗口），请缩短内容、调大上下文窗口或切换更大窗口的模型。`;
+      let finalMsg = null;
+      this.updateMessageInSession(sessionId, assistantMessageId, (m) => {
+        finalMsg = { ...m, isThinking: false, pending: false, stages: closedStages, error: errText };
+        delete finalMsg.stage;
+        return finalMsg;
+      });
+      this.activeTurns.delete(sessionId);
+      this.flushSync();
+      this.broadcast('turn-finished', {
+        sessionId,
+        messageId: assistantMessageId,
+        message: finalMsg,
+        calibrationFactors: this.calibrationFactors,
+      });
+      return;
+    }
+
+    // 若本轮附加的 RAG 百科原文导致单轮超预算，自动按剩余预算截断（绝不截断用户原问题）
+    if (foundCitations.length > 0) {
+      const fullSingleTurnTokens = this.applyTokenCalibration(
+        estimateHistoryTokens(
+          [{ ...userMessage, content: promptToSend }],
+          settings.systemPrompt,
+          settings.apiProvider
+        ),
+        settings.apiProvider
+      );
+      if (fullSingleTurnTokens > availablePromptBudget) {
+        const wrapperOverhead = this.applyTokenCalibration(
+          estimateTextTokens(buildGroundingPrompt('', textToSend, lang), settings.apiProvider),
+          settings.apiProvider
+        );
+        const remainingForRag = availablePromptBudget - bareSingleTurnTokens - wrapperOverhead - 64;
+        if (remainingForRag < 200) {
+          promptToSend = textToSend;
+          foundCitations = [];
+        } else {
+          // 从已构建的 promptToSend 中截断百科正文，按原始比例换算字符目标
+          const ragMatch = lang === 'en'
+            ? promptToSend.match(/\[Encyclopedia Context\][\s\S]*?\n\n([\s\S]*?)\n\n\[How to answer\]/)
+            : promptToSend.match(/\[百科原文参考\][\s\S]*?\n\n([\s\S]*?)\n\n\[回答指引\]/);
+          if (ragMatch && ragMatch[1]) {
+            const rawBudget = Math.max(
+              100,
+              Math.floor(remainingForRag / Math.max(0.5, this.calibrationFactors[normalizeBudgetProvider(settings.apiProvider)] || 1.0))
+            );
+            const clipped = truncateTextToTokenBudget(ragMatch[1], rawBudget, settings.apiProvider);
+            promptToSend = clipped ? buildGroundingPrompt(clipped, textToSend, lang) : textToSend;
+            if (!clipped) foundCitations = [];
+          } else {
+            promptToSend = textToSend;
+            foundCitations = [];
+          }
+        }
+      }
+    }
+
     const wireMessages = this.buildWireMessages(historyMessages, userMessage, promptToSend, {
       systemPrompt: settings.systemPrompt,
       maxContext: settings.maxContext,
@@ -1090,6 +1188,11 @@ class SessionService {
       settings.apiProvider
     );
 
+    const anyImagesInWire =
+      supportsVisionForProvider(settings.apiProvider) &&
+      wireMessages.some((m) => Array.isArray(m?.images) && m.images.length > 0);
+    const isCleanCalibrationTurn = foundCitations.length === 0 && !anyImagesInWire;
+
     const activeTurn = this.activeTurns.get(sessionId);
     if (activeTurn) {
       activeTurn.liveTokens = calibratedPromptTokens;
@@ -1099,20 +1202,26 @@ class SessionService {
       liveTokens: calibratedPromptTokens,
     });
 
-    // 4. Stream from LLM Engine
-    await this.streamFromEngine({
-      sessionId,
-      assistantMessageId,
-      historyMessages,
-      userMessage,
-      wireMessages,
-      settings,
-      isDeepSeek,
-      initialPromptTokens,
-      foundCitations,
-      stages,
-      signal,
-    });
+      // 4. Stream from LLM Engine
+      await this.streamFromEngine({
+        sessionId,
+        assistantMessageId,
+        historyMessages,
+        userMessage,
+        wireMessages,
+        settings,
+        isDeepSeek,
+        initialPromptTokens,
+        isCleanCalibrationTurn,
+        foundCitations,
+        stages,
+        signal,
+      });
+    } finally {
+      if (localEngine) {
+        ttfService.endRequest(localEngine);
+      }
+    }
   }
 
   async streamFromEngine({
@@ -1124,6 +1233,7 @@ class SessionService {
     settings,
     isDeepSeek,
     initialPromptTokens,
+    isCleanCalibrationTurn = false,
     foundCitations,
     stages,
     signal,
@@ -1137,9 +1247,12 @@ class SessionService {
           ? { ...st, endedAt: tEnd, durationMs: Math.max(0, tEnd - st.startedAt) }
           : st
       );
-      const cleanHistoryTokens = estimateHistoryTokens(
-        [...historyMessages, userMessage],
-        settings.systemPrompt,
+      const cleanHistoryTokens = this.applyTokenCalibration(
+        estimateHistoryTokens(
+          [...historyMessages, userMessage],
+          settings.systemPrompt,
+          settings.apiProvider
+        ),
         settings.apiProvider
       );
       let finalMsg = null;
@@ -1217,22 +1330,21 @@ class SessionService {
     let payload;
     if (isDeepSeek) {
       payload = {
-        model: settings.deepseekModelId || 'deepseek-flash',
+        model: resolveWireModel('deepseek', settings.deepseekModelId, ttfService),
         messages: formattedMessages,
         stream: true,
         stream_options: { include_usage: true },
         max_tokens: settings.maxTokens,
       };
+      applyThinkingProtocol(payload, 'deepseek', {
+        enabled: Boolean(settings.enableThinking),
+        reasoningEffort: settings.reasoningEffort,
+      });
       if (settings.enableThinking) {
-        payload.thinking = { type: 'enabled' };
-        const effort = settings.reasoningEffort;
-        payload.reasoning_effort =
-          effort === 'low' || effort === 'high' || effort === 'max' ? effort : 'high';
         if (settings.topP !== undefined) {
           payload.top_p = Math.max(0.95, settings.topP);
         }
       } else {
-        payload.thinking = { type: 'disabled' };
         if (settings.temperature !== undefined) payload.temperature = settings.temperature;
         if (settings.topP !== undefined) payload.top_p = settings.topP;
       }
@@ -1240,18 +1352,9 @@ class SessionService {
         payload.stop = settings.stopStrings;
       }
     } else {
-      // mlx 系引擎在收到「不是当前加载模型」的 model 串时，会把它当
-      // Hugging Face repo id 去解析：带空格直接 404。
-      //   - Maple：单模型服务，固定 default_model
-      //   - Qwen 3.5 9B（mlx_vlm server）：请求里的 model 就是加载凭据，
-      //     必须发权重绝对路径（ttf_service 状态里的 modelPath）
-      const isMlxEngine = settings.apiProvider === 'maple';
-      let wireModel = settings.modelId || 'gemma-4-26b-a4b-it';
-      if (settings.apiProvider === 'qwen-qa') {
-        wireModel = ttfService?.qwenQaDirs?.()?.modelDir || wireModel;
-      }
+      const wireModel = resolveWireModel(settings.apiProvider, settings.modelId, ttfService);
       payload = {
-        model: isMlxEngine ? 'default_model' : wireModel,
+        model: wireModel,
         messages: formattedMessages,
         stream: true,
         stream_options: { include_usage: true },
@@ -1267,32 +1370,11 @@ class SessionService {
         settings.apiPort === 1241 ||
         (typeof settings.modelId === 'string' && settings.modelId.toLowerCase().includes('qwen'));
 
-      if (settings.apiProvider === 'custom') {
-        if (settings.enableThinking) {
-          payload.chat_template_kwargs = { enable_thinking: true };
-          if (settings.reasoningEffort && settings.reasoningEffort !== 'default') {
-            payload.reasoning_effort = settings.reasoningEffort;
-          }
-        }
-      } else if (settings.apiProvider === 'qwen-qa') {
-        // Qwen 3.5 9B（mlx_vlm server）：思考开关在对话框上，按会话状态
-        // 通过请求级 enable_thinking 下发；它不认识 reasoning_effort，这里刻意不发。
-        payload.enable_thinking = settings.enableThinking === true;
-      } else if (settings.apiProvider === 'maple') {
-        // Maple（deepgrove 版 mlx_lm.server）：chat template 无条件写死 <think>，
-        // 服务端只读已知字段，这里刻意**不发** chat_template_kwargs / reasoning_effort。
-      } else if (settings.enableThinking) {
-        payload.chat_template_kwargs = { enable_thinking: true };
-        if (isMference) {
-          const effort = settings.reasoningEffort;
-          payload.reasoning_effort = effort === 'low' || effort === 'medium' ? effort : 'xhigh';
-        } else {
-          payload.reasoning_effort = settings.reasoningEffort || 'high';
-        }
-      } else {
-        payload.chat_template_kwargs = { enable_thinking: false };
-        payload.reasoning_effort = 'none';
-      }
+      applyThinkingProtocol(payload, settings.apiProvider, {
+        enabled: Boolean(settings.enableThinking),
+        reasoningEffort: settings.reasoningEffort,
+        isMference,
+      });
 
       if (settings.seed !== undefined && settings.seed !== null && !Number.isNaN(Number(settings.seed))) {
         payload.seed = Number(settings.seed);
@@ -1592,9 +1674,9 @@ class SessionService {
 
     if (signal.aborted) return;
 
-    // 5. Finalize Turn Metrics & Calibrate Tokenizer
-    if (finalUsage?.prompt_tokens) {
-      const calibProvider = isDeepSeek ? 'deepseek' : settings.apiProvider || 'local';
+    // 5. Finalize Turn Metrics & Calibrate Tokenizer（仅纯净文本轮次更新，防止 RAG/图片拉偏全局系数）
+    if (finalUsage?.prompt_tokens && isCleanCalibrationTurn) {
+      const calibProvider = normalizeBudgetProvider(isDeepSeek ? 'deepseek' : settings.apiProvider);
       this.setTokenCalibration(finalUsage.prompt_tokens, initialPromptTokens, calibProvider);
     }
 
@@ -1609,11 +1691,12 @@ class SessionService {
     const tokensPerSecond = Number((completionTokens / (decodeDurationMs / 1000)).toFixed(1));
     const promptTokens = finalUsage?.prompt_tokens ?? realPromptTokens ?? initialPromptTokens;
     const totalTokens = finalUsage?.total_tokens ?? promptTokens + completionTokens;
-    const maxContext = settings.maxContext || 32768;
-    const contextRemaining = Math.max(0, maxContext - totalTokens);
-    const contextPercent = Math.min(100, Number(((totalTokens / maxContext) * 100).toFixed(1)));
+    const { maxContext, availablePromptBudget } = computePromptBudget(
+      settings.maxContext,
+      settings.maxTokens
+    );
 
-    const cleanHistoryTokens = estimateHistoryTokens(
+    const rawCleanHistoryTokens = estimateHistoryTokens(
       [
         ...historyMessages,
         userMessage,
@@ -1625,6 +1708,16 @@ class SessionService {
       ],
       settings.systemPrompt,
       settings.apiProvider
+    );
+    const cleanHistoryTokens = this.applyTokenCalibration(
+      rawCleanHistoryTokens,
+      settings.apiProvider
+    );
+    // 与输入框右下角 ContextRing 口径一致：按实际可用输入预算（maxContext - maxTokens）计算余量
+    const contextRemaining = Math.max(0, availablePromptBudget - cleanHistoryTokens);
+    const contextPercent = Math.min(
+      100,
+      Number(((cleanHistoryTokens / availablePromptBudget) * 100).toFixed(1))
     );
 
     const metrics = {
@@ -1641,6 +1734,7 @@ class SessionService {
       reasoningTokens: finalUsage?.completion_tokens_details?.reasoning_tokens,
       contextUsed: cleanHistoryTokens,
       maxContext,
+      promptBudget: availablePromptBudget,
       contextRemaining,
       contextPercent,
     };

@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import {
   AppSettings,
-  ServerHealthInfo,
   WikiStatusInfo,
 } from '../types/chat';
 import { loadSettings } from '../services/storage';
-import { TurboFieldfareAPI, WikiAPI } from '../services/api';
+import { ModelServiceAPI, WikiAPI } from '../services/api';
 import {
   buildSessionSettings,
   getActiveContextMessages,
@@ -32,7 +31,13 @@ import {
   MessageSquarePlus,
 } from 'lucide-react';
 import { SpotlightPageLayer } from './SpotlightPageLayer';
-import { resolveWikiButtonState } from '../utils/serviceState';
+import {
+  resolveWikiButtonState,
+  deriveServiceState,
+  SERVICE_STATE_COMPACT_DOT_CLASS,
+  formatCompactModelTooltip,
+  type ServiceState,
+} from '../utils/serviceState';
 import { useSpotlightPage } from '../hooks/useSpotlightPage';
 import { useI18n } from '../i18n';
 import { ThinkingToggle } from './ThinkingToggle';
@@ -65,15 +70,11 @@ export const SpotlightView: React.FC = () => {
 
   const [input, setInput] = useState('');
   const [images, setImages] = useState<string[]>([]);
-  const [healthInfo, setHealthInfo] = useState<ServerHealthInfo>({
-    status: 'connecting',
-    vision: 'missing',
-    online: false,
-  });
+  const [chatModelState, setChatModelState] = useState<ServiceState>('offline');
   const [wikiStatus, setWikiStatus] = useState<WikiStatusInfo>({
     enabled: true,
     connected: false,
-    status: 'stopped',
+    status: 'standby',
     port: 31236,
     zimPath: null,
     contentId: null,
@@ -439,7 +440,6 @@ export const SpotlightView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSessionId]);
 
-  const isDeepSeek = settings.apiProvider === 'deepseek';
   const visionOk = supportsVision(settings.apiProvider);
 
   useEffect(() => {
@@ -448,8 +448,8 @@ export const SpotlightView: React.FC = () => {
     }
   }, [visionOk, images]);
 
-  /** 知识库是否可用：服务开启 && ZIM 就绪（DeepSeek 同样可用，与主窗口口径一致） */
-  const kbReady = wikiStatus.enabled && wikiStatus.connected;
+  /** 知识库是否可用：所选 .zim 文件存在且 kiwix-serve 在线（DeepSeek 与本地模型同口径） */
+  const kbReady = wikiStatus.connected;
 
   /**
    * 搜索按钮：整页打开搜索界面。
@@ -508,14 +508,23 @@ export const SpotlightView: React.FC = () => {
     if (isNewUserTurnSent) centerOnLatest();
   }, [currentSessionId, messages, centerOnLatest]);
 
-  // Check backend health & Wiki status
+  // 同源消费后端 /api/model/status（与主界面/设置/菜单栏统一三态）
+  const refreshChatModelStatus = useCallback(async () => {
+    const status = await ModelServiceAPI.getStatus();
+    setChatModelState(status ? deriveServiceState({ status: status.status }) : 'offline');
+  }, []);
+
   useEffect(() => {
-    const checkServer = async () => {
-      const info = await TurboFieldfareAPI.checkHealth(settings);
-      setHealthInfo(info);
-    };
-    checkServer();
-  }, [settings]);
+    refreshChatModelStatus();
+  }, [refreshChatModelStatus, settings.apiProvider, settings.apiPort, settings.deepseekApiKey]);
+
+  // 展开态或正在启动时定时刷新，避免状态灯卡死
+  useEffect(() => {
+    const active = messages.length > 0 || chatModelState === 'starting';
+    if (!active) return;
+    const id = setInterval(refreshChatModelStatus, 3000);
+    return () => clearInterval(id);
+  }, [messages.length, chatModelState, refreshChatModelStatus]);
 
   useEffect(() => {
     const checkWiki = async () => {
@@ -563,6 +572,7 @@ export const SpotlightView: React.FC = () => {
   useEffect(() => {
     const handleFocusOrShown = () => {
       syncSettingsFromServer((s) => setSettings(s));
+      refreshChatModelStatus();
       WikiAPI.getStatus().then(setWikiStatus);
       if (Date.now() < handoffLockUntilRef.current) {
         recordActivity();
@@ -588,7 +598,7 @@ export const SpotlightView: React.FC = () => {
       delete window.onSpotlightShown;
       window.removeEventListener('focus', handleFocusOrShown);
     };
-  }, [checkIdleReset, refreshState, notifyResize, recordActivity]);
+  }, [checkIdleReset, refreshState, notifyResize, recordActivity, refreshChatModelStatus]);
 
   const toggleThinking = (enabled: boolean) => {
     setLocalThinking(enabled);
@@ -614,8 +624,8 @@ export const SpotlightView: React.FC = () => {
     setImages([]);
     recordActivity();
 
-    const effectiveEnableWiki = isDeepSeek ? false : enableWikiSearch;
-    const sessionSettings = buildSessionSettings(settings, enableThinking, effectiveEnableWiki);
+    // 与主窗口保持一致：DeepSeek 与本地模型同样可用知识库 RAG
+    const sessionSettings = buildSessionSettings(settings, enableThinking, enableWikiSearch);
 
     await sendTurn({
       sessionId: currentSessionId,
@@ -634,8 +644,7 @@ export const SpotlightView: React.FC = () => {
 
   const handleRetry = async (assistantMessageId: string) => {
     recordActivity();
-    const effectiveEnableWiki = isDeepSeek ? false : enableWikiSearch;
-    const sessionSettings = buildSessionSettings(settings, enableThinking, effectiveEnableWiki);
+    const sessionSettings = buildSessionSettings(settings, enableThinking, enableWikiSearch);
 
     await retryTurn({
       assistantMessageId,
@@ -861,19 +870,16 @@ export const SpotlightView: React.FC = () => {
 
                   {(() => {
                     const wikiBtn = resolveWikiButtonState({
-                      wikiEnabled: wikiStatus.enabled,
                       connected: wikiStatus.connected,
                       active: enableWikiSearch,
                     });
+                    if (!wikiBtn.visible) return null;
                     return (
                       <button
                         type="button"
-                        onClick={() => !wikiBtn.disabled && toggleWiki(!enableWikiSearch)}
-                        disabled={wikiBtn.disabled}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all active:scale-95 border ${
-                          wikiBtn.disabled
-                            ? 'opacity-40 cursor-not-allowed bg-black/5 text-zinc-400 dark:bg-white/5 dark:text-zinc-500 border-transparent'
-                            : enableWikiSearch
+                        onClick={() => toggleWiki(!enableWikiSearch)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all active:scale-95 border cursor-pointer ${
+                          enableWikiSearch
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-900/80'
                             : 'bg-black/5 text-zinc-600 border-black/5 hover:bg-black/10 hover:text-black dark:bg-white/5 dark:text-zinc-300 dark:border-white/5 dark:hover:bg-white/10 dark:hover:text-white'
                         }`}
@@ -881,9 +887,7 @@ export const SpotlightView: React.FC = () => {
                       >
                         <BookOpen
                           className={`w-3.5 h-3.5 ${
-                            enableWikiSearch && !wikiBtn.disabled
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : ''
+                            enableWikiSearch ? 'text-emerald-600 dark:text-emerald-400' : ''
                           }`}
                         />
                         <span>{t('offlineWiki')}</span>
@@ -912,6 +916,8 @@ export const SpotlightView: React.FC = () => {
                 <ContextRing
                   usedTokens={displayTokens}
                   maxContext={settings.maxContext}
+                  maxTokens={settings.maxTokens}
+                  isGenerating={isGenerating}
                   placement="left"
                   showTooltip={false}
                 />
@@ -960,10 +966,8 @@ export const SpotlightView: React.FC = () => {
               SimpleUI
             </span>
             <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                healthInfo.online ? 'bg-emerald-500' : 'bg-red-400'
-              }`}
-              title={healthInfo.online ? t('serviceReady') : t('serviceNotReady')}
+              className={`w-1.5 h-1.5 rounded-full ${SERVICE_STATE_COMPACT_DOT_CLASS[chatModelState]}`}
+              title={formatCompactModelTooltip(chatModelState, t)}
             />
           </div>
 
@@ -1089,33 +1093,28 @@ export const SpotlightView: React.FC = () => {
 
                   {(() => {
                     const wikiBtn = resolveWikiButtonState({
-                      wikiEnabled: wikiStatus.enabled,
                       connected: wikiStatus.connected,
                       active: enableWikiSearch,
                     });
+                    if (!wikiBtn.visible) return null;
                     return (
-                    <button
-                      type="button"
-                      onClick={() => !wikiBtn.disabled && toggleWiki(!enableWikiSearch)}
-                      disabled={wikiBtn.disabled}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all active:scale-95 border ${
-                        wikiBtn.disabled
-                          ? 'opacity-40 cursor-not-allowed bg-black/5 text-zinc-400 dark:bg-white/5 dark:text-zinc-500 border-transparent'
-                          : enableWikiSearch
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-900/80'
-                          : 'bg-black/5 text-zinc-600 border-black/5 hover:bg-black/10 hover:text-black dark:bg-white/5 dark:text-zinc-300 dark:border-white/5 dark:hover:bg-white/10 dark:hover:text-white'
-                      }`}
-                      title={t(wikiBtn.tooltipKey)}
-                    >
-                      <BookOpen
-                        className={`w-3.5 h-3.5 ${
-                          enableWikiSearch && !wikiBtn.disabled
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : ''
+                      <button
+                        type="button"
+                        onClick={() => toggleWiki(!enableWikiSearch)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all active:scale-95 border cursor-pointer ${
+                          enableWikiSearch
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-900/80'
+                            : 'bg-black/5 text-zinc-600 border-black/5 hover:bg-black/10 hover:text-black dark:bg-white/5 dark:text-zinc-300 dark:border-white/5 dark:hover:bg-white/10 dark:hover:text-white'
                         }`}
-                      />
-                      <span>{t('offlineWiki')}</span>
-                    </button>
+                        title={t(wikiBtn.tooltipKey)}
+                      >
+                        <BookOpen
+                          className={`w-3.5 h-3.5 ${
+                            enableWikiSearch ? 'text-emerald-600 dark:text-emerald-400' : ''
+                          }`}
+                        />
+                        <span>{t('offlineWiki')}</span>
+                      </button>
                     );
                   })()}
                 </div>
@@ -1151,6 +1150,8 @@ export const SpotlightView: React.FC = () => {
                   <ContextRing
                     usedTokens={displayTokens}
                     maxContext={settings.maxContext}
+                    maxTokens={settings.maxTokens}
+                    isGenerating={isGenerating}
                     showTooltip={false}
                   />
                 </div>
