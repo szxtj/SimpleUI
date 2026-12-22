@@ -161,7 +161,7 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
       : detail?.engine === 'maple-mlx'
       ? 'Maple 20B-A1B'
       : detail?.engine === 'qwen-qa'
-      ? 'Qwen 3.5 9B'
+      ? 'Qwen3.5 9B'
       : 'Gemma 4 26B-A4B · TurboFieldfare';
 
   return (

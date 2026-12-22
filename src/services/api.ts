@@ -179,21 +179,27 @@ export class TurboFieldfareAPI {
     }
 
     const baseUrl = this.getBaseUrl(settings);
+    const fallbackDefault =
+      settings.apiProvider === 'watershed'
+        ? 'qwen4-35b-a3b-4bit'
+        : settings.apiProvider === 'ttf'
+        ? 'gemma-4-26b-a4b-it'
+        : settings.apiProvider === 'maple'
+        ? 'default_model'
+        : 'Qwen3.5 9B';
     try {
       const res = await fetch(`${baseUrl}/v1/models`, {
         method: 'GET',
         headers: this.getHeaders(settings),
       });
-      const fallbackDefault = settings.apiPort === 1241 ? 'qwen3.6-35b-a3b' : 'gemma-4-26b-a4b-it';
-      if (!res.ok) return [settings.modelId || fallbackDefault];
+      if (!res.ok) return [fallbackDefault];
       const data = await res.json();
       if (Array.isArray(data.data) && data.data.length > 0) {
         return data.data.map((m: { id: string }) => m.id);
       }
-      return [settings.modelId || fallbackDefault];
+      return [fallbackDefault];
     } catch {
-      const fallbackDefault = settings.apiPort === 1241 ? 'qwen3.6-35b-a3b' : 'gemma-4-26b-a4b-it';
-      return [settings.modelId || fallbackDefault];
+      return [fallbackDefault];
     }
   }
 }

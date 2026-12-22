@@ -14,8 +14,6 @@ import {
   HelpCircle,
   Code2,
   BookOpen,
-  ChevronDown,
-  Check,
   PanelLeftOpen,
   PanelRightOpen,
   Minimize2,
@@ -43,11 +41,8 @@ interface ChatViewProps {
   maxTokens?: number;
   enableThinking: boolean;
   setEnableThinking: (val: boolean) => void;
-  /** 当前 provider：思考开关的可点性由 ThinkingToggle 按能力判定 */
+  /** 当前 provider：思考开关与顶栏模型名均据此确定 */
   provider?: ApiProvider;
-  modelId: string;
-  availableModels: string[];
-  onSelectModel: (model: string) => void;
   visionReady: boolean;
   modelServiceState?: ServiceState;
   onOpenModelSettings?: () => void;
@@ -88,9 +83,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   enableThinking,
   setEnableThinking,
   provider,
-  modelId,
-  availableModels,
-  onSelectModel,
   visionReady,
   modelServiceState = 'offline',
   onOpenModelSettings,
@@ -114,22 +106,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const { t } = useI18n();
   const visionOk = supportsVision(provider);
 
-  /**
-   * 模型标识展示名。
-   *
-   * mlx_lm.server（Maple / Qwen 3.5 9B）的 `/v1/models` 只回**权重目录绝对路径**，
-   * 历史上这个路径还被写进过配置，于是顶部选择器会出现
-   * `/Users/xxx/Library/Application Support/...` 这种一长串。
-   * 这里只对「占位值或路径」做替换，用户自己起的名字原样保留。
-   */
-  const displayModelName = (id?: string) => {
-    if (!id) return id;
-    const isPlaceholder = id === 'default_model' || id.startsWith('/');
-    if (!isPlaceholder) return id;
-    if (provider === 'qwen-qa') return t('modelEngineQwenQa');
-    if (provider === 'maple') return t('modelEngineMaple');
-    return id;
-  };
+  // 顶栏固定模型名：与「设置 → 聊天模型」卡片大字保持 100% 一致，仅由 provider 决定，不受脏 modelId 影响
+  const headerModelLabel =
+    provider === 'deepseek'
+      ? t('providerDeepSeekShort')
+      : provider === 'watershed'
+      ? t('modelEngineWatershed')
+      : provider === 'maple'
+      ? t('modelEngineMaple')
+      : provider === 'ttf' || provider === 'local'
+      ? t('modelEngineTTF')
+      : t('modelEngineQwenQa');
 
   /** 窗口/应用整机尺寸拉伸调整：同样接入遮罩 + 宏观刻度复位契约 */
   const [windowResizing, setWindowResizing] = useState(false);
@@ -178,7 +165,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const prevSessionIdRef = useRef<string | null | undefined>(undefined);
   const prevLastUserMsgIdRef = useRef<string | undefined>(undefined);
-  const [showModelMenu, setShowModelMenu] = useState(false);
 
   // 对话内容字号独立调节（大窗口快捷键 ⌘+ / ⌘-，不影响侧边栏/输入框）
   const { fontSize: chatFontSize } = useChatFontSize({
@@ -379,55 +365,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </button>
           )}
 
-          {/* Model Selector Dropdown */}
-          <div className="relative min-w-0">
-            <button
-              type="button"
-              onClick={() => setShowModelMenu(!showModelMenu)}
-              className="flex items-center gap-1.5 px-2.5 cq-md:px-3 py-1.5 rounded-xl text-sm font-semibold text-[#1f2328] dark:text-[#f1f3f7] hover:bg-black/5 dark:hover:bg-white/5 transition-colors max-w-full"
-            >
-              <span
-                className="truncate max-w-[130px] cq-lg:max-w-[220px]"
-                title={displayModelName(modelId || 'gemma-4-26b-a4b-it')}
-              >
-                {displayModelName(modelId || 'gemma-4-26b-a4b-it')}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
-            </button>
-
-            {/* Model Selection Dropdown Menu */}
-            {showModelMenu && (
-              <div className="absolute top-full left-0 mt-1.5 w-56 py-1.5 rounded-2xl bg-white dark:bg-[#202126] border border-black/10 dark:border-white/10 shadow-xl z-50 animate-in fade-in zoom-in-95">
-                <div className="px-3.5 py-1.5 text-[10px] font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
-                  {t('activeModel')}
-                </div>
-                {availableModels.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      onSelectModel(m);
-                      setShowModelMenu(false);
-                    }}
-                    className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between hover:bg-black/5 dark:hover:bg-white/5 transition-colors ${
-                      m === modelId ? 'text-blue-600 dark:text-blue-400 font-medium' : 'text-zinc-700 dark:text-zinc-300'
-                    }`}
-                  >
-                    <span className="truncate">{displayModelName(m)}</span>
-                    {m === modelId && <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Model Service Health Indicator (tri-state, click jumps to Chat Model settings) */}
+          {/* Fixed Model Name + Status Indicator (whole pill jumps to Chat Model settings) */}
           <button
             type="button"
             onClick={onOpenModelSettings}
-            className="flex items-center justify-center p-1 -m-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex-shrink-0"
             title={formatCompactModelTooltip(modelServiceState, t)}
+            className="flex items-center gap-2 px-2.5 cq-md:px-3 py-1.5 rounded-xl text-sm font-semibold text-[#1f2328] dark:text-[#f1f3f7] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer min-w-0"
           >
+            <span className="truncate max-w-[160px] cq-lg:max-w-[240px]">
+              {headerModelLabel}
+            </span>
             <span
               className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${SERVICE_STATE_COMPACT_DOT_CLASS[modelServiceState]}`}
             />

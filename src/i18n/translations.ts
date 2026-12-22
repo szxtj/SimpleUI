@@ -25,7 +25,6 @@ export const translations = {
     startupTagline: '极速、私密的端侧智能工作台',
     localService: '本地服务',
     matchedInQuery: '匹配提问',
-    activeModel: '当前运行模型',
 
     // ChatView
     greetingTitle: '你好，今天有什么想探讨的？',
@@ -586,7 +585,7 @@ export const translations = {
     ttfServiceAutoStart: '启动 TurboFieldfare 服务',
     ttfServiceAutoStartDesc: '本地运行 Gemma 4 26B 多模态推理服务 (默认端口 1235)',
     modelEngineMaple: 'Maple 20B-A1B',
-    modelEngineQwenQa: 'Qwen 3.5 9B',
+    modelEngineQwenQa: 'Qwen3.5 9B',
     mapleServiceAutoStart: '启动 Maple MLX 服务',
     mapleServiceAutoStartDesc: '本地运行 Maple Preview 20B-A1B（官方 MLX 运行时，默认端口 1242）',
     mapleModelDirLabel: '权重目录',
@@ -612,9 +611,9 @@ export const translations = {
     maplePhaseDownloading: '下载中…',
     maplePhaseCleaning: '校验并提交…',
     maplePhaseWorking: '处理中…',
-    // Qwen 3.5 9B 问答引擎（运行时复用 Maple）
-    qwenQaServiceAutoStart: '启动 Qwen 3.5 9B 服务',
-    qwenQaServiceAutoStartDesc: '本地运行 Qwen 3.5 9B（4-bit MLX），默认关闭思考、面向通用问答，默认端口 1243',
+    // Qwen3.5 9B 问答引擎（运行时复用 Maple）
+    qwenQaServiceAutoStart: '启动 Qwen3.5 9B 服务',
+    qwenQaServiceAutoStartDesc: '本地运行 Qwen3.5 9B（4-bit MLX），默认关闭思考、面向通用问答，默认端口 1243',
     qwenQaSharedRuntime: '随包分发（与语音合成 / OCR 共用 mlx-vlm 运行时），无需下载',
     qwenQaRuntimeMissing: '未就绪（请重新安装 App 以带上运行时）',
     qwenQaModelTitle: '模型权重（4-bit MLX）',
@@ -849,7 +848,6 @@ export const translations = {
     startupTagline: 'High-performance on-device AI workspace',
     localService: 'Local Service',
     matchedInQuery: 'Matched question',
-    activeModel: 'Active Model',
 
     // ChatView
     greetingTitle: 'Hello, what would you like to explore today?',
@@ -1411,7 +1409,7 @@ export const translations = {
     ttfServiceAutoStart: 'Start TurboFieldfare Service',
     ttfServiceAutoStartDesc: 'Runs Gemma 4 26B multimodal inference service locally (default port 1235)',
     modelEngineMaple: 'Maple 20B-A1B',
-    modelEngineQwenQa: 'Qwen 3.5 9B',
+    modelEngineQwenQa: 'Qwen3.5 9B',
     mapleServiceAutoStart: 'Start Maple MLX Service',
     mapleServiceAutoStartDesc: 'Runs Maple Preview 20B-A1B locally via the official MLX runtime (default port 1242)',
     mapleModelDirLabel: 'Weights directory',
@@ -1437,9 +1435,9 @@ export const translations = {
     maplePhaseDownloading: 'Downloading...',
     maplePhaseCleaning: 'Verifying and committing...',
     maplePhaseWorking: 'Working...',
-    // Qwen 3.5 9B Q&A engine (runtime shared with Maple)
-    qwenQaServiceAutoStart: 'Start Qwen 3.5 9B Service',
-    qwenQaServiceAutoStartDesc: 'Runs Qwen 3.5 9B (4-bit MLX) locally with thinking off by default, tuned for general Q&A (default port 1243)',
+    // Qwen3.5 9B Q&A engine (runtime shared with Maple)
+    qwenQaServiceAutoStart: 'Start Qwen3.5 9B Service',
+    qwenQaServiceAutoStartDesc: 'Runs Qwen3.5 9B (4-bit MLX) locally with thinking off by default, tuned for general Q&A (default port 1243)',
     qwenQaSharedRuntime: 'Bundled with the app (shares the mlx-vlm runtime with TTS / OCR) — no download needed',
     qwenQaRuntimeMissing: 'not ready (reinstall the app to ship the runtime)',
     qwenQaModelTitle: 'Model weights (4-bit MLX)',

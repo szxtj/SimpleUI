@@ -11,12 +11,10 @@ import {
   loadSettings,
   saveSettings,
   syncSettingsFromServer,
-  DEFAULT_LOCAL_CONFIG,
-  DEFAULT_DEEPSEEK_CONFIG,
   syncChannel,
   buildTranslatorGatewayPayload,
 } from './services/storage';
-import { TurboFieldfareAPI, ModelServiceAPI, WikiAPI } from './services/api';
+import { ModelServiceAPI, WikiAPI } from './services/api';
 import { deriveServiceState, type ServiceState } from './utils/serviceState';
 import { supportsVision } from './utils/providerCapabilities';
 import {
@@ -281,8 +279,6 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
   }, []);
   const [chatModelState, setChatModelState] = useState<ServiceState>('offline');
   const [visionReady, setVisionReady] = useState(false);
-  const fetchedModelsKeyRef = useRef<string>('');
-  const [availableModels, setAvailableModels] = useState<string[]>([settings.modelId]);
   const [wikiStatus, setWikiStatus] = useState<WikiStatusInfo>({
     enabled: true,
     connected: false,
@@ -457,8 +453,7 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     };
   }, [refreshState, setSettings]);
 
-  const isDeepSeek = settings.apiProvider === 'deepseek';
-  // 统一消费后端 /api/model/status（与设置侧栏、卡片、状态栏菜单 100% 同源、同三态，避免 DeepSeek 10s 直连外网）
+  // 统一消费后端 /api/model/status（与设置侧栏、卡片、状态栏菜单 100% 同源、同四态，不再探测 /v1/models 或静默回写配置）
   useEffect(() => {
     let cancelled = false;
     const checkServer = async () => {
@@ -472,60 +467,6 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
         ? Boolean(status?.ttf?.checks?.vision)
         : true;
       setVisionReady(visionCapable && ttfVision);
-
-      if (nextState === 'online') {
-        if (settings.apiProvider === 'maple' || settings.apiProvider === 'qwen-qa') {
-          const only =
-            (settings.apiProvider === 'qwen-qa' ? settings.modelId : '') || 'default_model';
-          setAvailableModels((prev) =>
-            prev.length === 1 && prev[0] === only ? prev : [only]
-          );
-          fetchedModelsKeyRef.current = `${settings.apiProvider}|${only}`;
-          return;
-        }
-        const fetchKey = `${settings.apiProvider}|${settings.apiPort}|${settings.deepseekModelId || ''}|${settings.deepseekBaseUrl || ''}`;
-        if (fetchedModelsKeyRef.current !== fetchKey) {
-          fetchedModelsKeyRef.current = fetchKey;
-          const models = await TurboFieldfareAPI.fetchModels(settings);
-          if (!cancelled && models.length > 0) {
-            setAvailableModels((prev) =>
-              prev.length === models.length && prev.every((m, i) => m === models[i]) ? prev : models
-            );
-            if (isDeepSeek) {
-              const currentModel = settings.deepseekModelId || 'deepseek-flash';
-              if (!models.includes(currentModel)) {
-                const activeModel = models[0];
-                setSettings((prev) => {
-                  const nextDs = { ...(prev.deepseekConfig || DEFAULT_DEEPSEEK_CONFIG), modelId: activeModel };
-                  const updated = { ...prev, deepseekModelId: activeModel, deepseekConfig: nextDs };
-                  saveSettings(updated);
-                  return updated;
-                });
-              }
-            } else {
-              const activeModel = models.includes(settings.modelId) ? settings.modelId : models[0];
-              const looksLikePath = typeof activeModel === 'string' && activeModel.startsWith('/');
-              if (!looksLikePath && activeModel && activeModel !== settings.modelId && !models.includes(settings.modelId)) {
-                setSettings((prev) => {
-                  const p = prev.apiProvider;
-                  const updated: AppSettings = { ...prev, modelId: activeModel };
-                  if (p === 'watershed' && prev.watershedConfig) updated.watershedConfig = { ...prev.watershedConfig, modelId: activeModel };
-                  else if (p === 'maple' && prev.mapleConfig) updated.mapleConfig = { ...prev.mapleConfig, modelId: activeModel };
-                  else if (p === 'qwen-qa' && prev.qwenQaConfig) updated.qwenQaConfig = { ...prev.qwenQaConfig, modelId: activeModel };
-                  else updated.ttfConfig = { ...(prev.ttfConfig || prev.localConfig || DEFAULT_LOCAL_CONFIG), modelId: activeModel };
-                  saveSettings(updated);
-                  return updated;
-                });
-              }
-            }
-          }
-        }
-      } else if (isDeepSeek) {
-        const fallback = ['deepseek-flash', 'deepseek-v4-pro'];
-        setAvailableModels((prev) =>
-          prev.length === fallback.length && prev.every((m, i) => m === fallback[i]) ? prev : fallback
-        );
-      }
     };
 
     checkServer();
@@ -537,15 +478,8 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     };
   }, [
     settings.apiProvider,
-    settings.apiPort,
-    settings.modelId,
-    settings.deepseekApiKey,
-    settings.deepseekModelId,
-    settings.deepseekBaseUrl,
     showStartupOverlay,
     chatModelState,
-    isDeepSeek,
-    setSettings,
   ]);
 
   // 面板可见性通知原生侧（用于窗口最小宽度与顶栏拖拽区判定）。
@@ -782,30 +716,6 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
             updateSessionMeta(currentSessionId, { enableThinking: val });
           }}
           provider={settings.apiProvider}
-          modelId={settings.apiProvider === 'deepseek' ? (settings.deepseekModelId || 'deepseek-flash') : settings.modelId}
-          availableModels={availableModels}
-          onSelectModel={(m) => {
-            if (settings.apiProvider === 'deepseek') {
-              const nextDs = { ...(settings.deepseekConfig || DEFAULT_DEEPSEEK_CONFIG), modelId: m };
-              const updated = {
-                ...settings,
-                deepseekModelId: m,
-                modelId: m,
-                deepseekConfig: nextDs,
-              };
-              setSettings(updated);
-              saveSettings(updated);
-            } else {
-              const p = settings.apiProvider;
-              const updated: AppSettings = { ...settings, modelId: m };
-              if (p === 'watershed' && settings.watershedConfig) updated.watershedConfig = { ...settings.watershedConfig, modelId: m };
-              else if (p === 'maple' && settings.mapleConfig) updated.mapleConfig = { ...settings.mapleConfig, modelId: m };
-              else if (p === 'qwen-qa' && settings.qwenQaConfig) updated.qwenQaConfig = { ...settings.qwenQaConfig, modelId: m };
-              else updated.ttfConfig = { ...(settings.ttfConfig || settings.localConfig || DEFAULT_LOCAL_CONFIG), modelId: m };
-              setSettings(updated);
-              saveSettings(updated);
-            }
-          }}
           visionReady={visionReady}
           modelServiceState={chatModelState}
           onOpenModelSettings={() => {

@@ -92,7 +92,7 @@ export const DEFAULT_QWEN_QA_CONFIG: QwenQaProviderConfig = {
   apiBaseUrl: '',
   // mlx_lm.server 的 /v1/models 只回权重目录路径，且**不校验**请求里的 model 字段，
   // 所以这里直接用可读名字：它只是给界面看的标签，不会影响推理。
-  modelId: 'Qwen 3.5 9B',
+  modelId: 'Qwen3.5 9B',
   maxContext: 16384,
   maxTokens: 8192, // 与其余 4 个模型统一：恒为 maxContext 的 50%
   // 官方 README「Instruct / 非思考模式 · 通用任务」推荐值（2026-11 核实）：
@@ -246,10 +246,8 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
       rawTtf.apiPort ||
       (provider === 'ttf' && parsed.apiPort ? parsed.apiPort : DEFAULT_TTF_CONFIG.apiPort),
     apiBaseUrl: rawTtf.apiBaseUrl ?? DEFAULT_TTF_CONFIG.apiBaseUrl,
-    modelId:
-      rawTtf.modelId ||
-      (provider === 'ttf' ? parsed.modelId : undefined) ||
-      DEFAULT_TTF_CONFIG.modelId,
+    // 四个本地引擎各自对应唯一固定模型，绝不从扁平 parsed.modelId 兜底避免跨引擎串台污染
+    modelId: DEFAULT_TTF_CONFIG.modelId,
     maxContext: ttfMaxContext,
     maxTokens: Math.floor(ttfMaxContext / 2),
     temperature:
@@ -289,10 +287,8 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
       rawWatershed.apiPort ||
       (parsed.apiPort === 1244 ? 1244 : DEFAULT_WATERSHED_CONFIG.apiPort),
     apiBaseUrl: rawWatershed.apiBaseUrl ?? DEFAULT_WATERSHED_CONFIG.apiBaseUrl,
-    modelId:
-      rawWatershed.modelId ||
-      (provider === 'watershed' ? parsed.modelId : undefined) ||
-      DEFAULT_WATERSHED_CONFIG.modelId,
+    // 固定归属 Watershed，防止历史竞态保存的旧引擎 modelId（如 'Qwen 3.5 9B'）残留污染
+    modelId: DEFAULT_WATERSHED_CONFIG.modelId,
     maxContext: watershedMaxContext,
     maxTokens: Math.floor(watershedMaxContext / 2),
     temperature:
@@ -333,10 +329,7 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
       rawMaple.apiPort ||
       (parsed.apiPort === 1242 ? 1242 : DEFAULT_MAPLE_CONFIG.apiPort),
     apiBaseUrl: rawMaple.apiBaseUrl ?? DEFAULT_MAPLE_CONFIG.apiBaseUrl,
-    modelId:
-      rawMaple.modelId ||
-      (provider === 'maple' ? parsed.modelId : undefined) ||
-      DEFAULT_MAPLE_CONFIG.modelId,
+    modelId: DEFAULT_MAPLE_CONFIG.modelId,
     maxContext: mapleMaxContext,
     // 与 TTF / Mference 一致：maxTokens 锁定为 maxContext 的 50%，不单独存
     maxTokens: Math.floor(mapleMaxContext / 2),
@@ -370,15 +363,7 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
       (provider === 'qwen-qa' ? parsed.maxContext : undefined) ||
       DEFAULT_QWEN_QA_CONFIG.maxContext
   );
-  // 旧版本/自动探测可能把 'default_model' 或权重目录写进 modelId —— 一律归一回可读名字，
-  // 否则模型选择器里会显示一长串绝对路径。目录形式只对 mlx_lm 来说是「model id」。
-  const qwenModelId = (() => {
-    const raw = String(
-      rawQwen.modelId || (provider === 'qwen-qa' ? parsed.modelId : '') || ''
-    ).trim();
-    if (!raw || raw === 'default_model' || raw.startsWith('/')) return DEFAULT_QWEN_QA_CONFIG.modelId;
-    return raw;
-  })();
+  const qwenModelId = DEFAULT_QWEN_QA_CONFIG.modelId;
   const qwenQaConfig: QwenQaProviderConfig = {
     ...DEFAULT_QWEN_QA_CONFIG,
     ...rawQwen,
@@ -704,11 +689,11 @@ export function saveSettings(settings: AppSettings): void {
     if (settings.deepseekBaseUrl !== undefined) deepseekConfig.baseUrl = settings.deepseekBaseUrl;
     if (settings.deepseekModelId !== undefined) deepseekConfig.modelId = settings.deepseekModelId;
 
-    // 3. 活跃提供商的扁平值回写
+    // 3. 活跃提供商的扁平值回写（本地 4 个引擎固定各自 modelId，禁止扁平 settings.modelId 反写污染）
     if (provider === 'ttf') {
       if (settings.apiPort !== undefined) ttfConfig.apiPort = settings.apiPort;
       if (settings.apiBaseUrl !== undefined) ttfConfig.apiBaseUrl = settings.apiBaseUrl;
-      if (settings.modelId !== undefined) ttfConfig.modelId = settings.modelId;
+      ttfConfig.modelId = DEFAULT_TTF_CONFIG.modelId;
       if (settings.maxContext !== undefined) {
         ttfConfig.maxContext = settings.maxContext;
         ttfConfig.maxTokens = Math.floor(settings.maxContext / 2);
@@ -724,7 +709,7 @@ export function saveSettings(settings: AppSettings): void {
     } else if (provider === 'watershed') {
       if (settings.apiPort !== undefined) watershedConfig.apiPort = settings.apiPort;
       if (settings.apiBaseUrl !== undefined) watershedConfig.apiBaseUrl = settings.apiBaseUrl;
-      if (settings.modelId !== undefined) watershedConfig.modelId = settings.modelId;
+      watershedConfig.modelId = DEFAULT_WATERSHED_CONFIG.modelId;
       if (settings.maxContext !== undefined) {
         watershedConfig.maxContext = settings.maxContext;
         watershedConfig.maxTokens = Math.floor(settings.maxContext / 2);
@@ -742,7 +727,7 @@ export function saveSettings(settings: AppSettings): void {
     } else if (provider === 'maple') {
       if (settings.apiPort !== undefined) mapleConfig.apiPort = settings.apiPort;
       if (settings.apiBaseUrl !== undefined) mapleConfig.apiBaseUrl = settings.apiBaseUrl;
-      if (settings.modelId !== undefined) mapleConfig.modelId = settings.modelId;
+      mapleConfig.modelId = DEFAULT_MAPLE_CONFIG.modelId;
       if (settings.maxContext !== undefined) {
         mapleConfig.maxContext = settings.maxContext;
         mapleConfig.maxTokens = Math.floor(settings.maxContext / 2);
@@ -759,7 +744,7 @@ export function saveSettings(settings: AppSettings): void {
     } else if (provider === 'qwen-qa') {
       if (settings.apiPort !== undefined) qwenQaConfig.apiPort = settings.apiPort;
       if (settings.apiBaseUrl !== undefined) qwenQaConfig.apiBaseUrl = settings.apiBaseUrl;
-      if (settings.modelId !== undefined) qwenQaConfig.modelId = settings.modelId;
+      qwenQaConfig.modelId = DEFAULT_QWEN_QA_CONFIG.modelId;
       if (settings.maxContext !== undefined) {
         qwenQaConfig.maxContext = settings.maxContext;
         qwenQaConfig.maxTokens = Math.floor(settings.maxContext / 2);
