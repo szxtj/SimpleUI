@@ -348,6 +348,71 @@ final class WindowResizeChrome {
     }
 }
 
+/// 统一标题栏拖拽覆盖层（供主窗口 / Markdown 编辑器 / 文件夹检索三个可缩放窗口共用）。
+///
+/// 之所以不直接调用 `window.performDrag(with:)`，是为了在自定义缩放态拖动顶栏时
+/// 先按鼠标相对位置还原原尺寸再无缝续拖；指针保持 macOS 原生标准箭头。
+final class TitleBarDragView: NSView {
+    /// 绑定的尺寸遮罩与缩放控制器（双击缩放 / 动画打断 / 缩放态拖动还原）
+    weak var resizeChrome: WindowResizeChrome?
+
+    /// 自定义可拖区域判定（本地 X 坐标与视图总宽）；返回 false 时穿透给底层 WKWebView
+    var isDraggableAt: ((_ localX: CGFloat, _ totalWidth: CGFloat) -> Bool)?
+
+    private var dragging = false
+    private var pendingUnzoom = false
+    private var initialMouseLocation = NSPoint.zero
+    private var initialWindowOrigin = NSPoint.zero
+
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, frame.contains(point) else { return nil }
+        let localPoint = convert(point, from: superview)
+        if let filter = isDraggableAt {
+            return filter(localPoint.x, bounds.width) ? self : nil
+        }
+        return localPoint.x >= 78.0 ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            resizeChrome?.toggleZoomAnimated()
+            return
+        }
+        // 动画进行中按下鼠标：停掉缩放任务，把窗口交给拖拽，避免两套帧互相打架
+        resizeChrome?.cancelZoomAnimation()
+        guard let win = window else { return }
+        dragging = true
+        initialMouseLocation = NSEvent.mouseLocation
+        initialWindowOrigin = win.frame.origin
+        pendingUnzoom = resizeChrome?.isZoomed ?? false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragging, let win = window else { return }
+        let mouse = NSEvent.mouseLocation
+        if pendingUnzoom {
+            guard let restore = resizeChrome?.unzoomForTitleBarDrag(at: mouse, start: initialMouseLocation) else {
+                return
+            }
+            initialMouseLocation = mouse
+            initialWindowOrigin = restore.origin
+            pendingUnzoom = false
+            return
+        }
+        win.setFrameOrigin(NSPoint(
+            x: initialWindowOrigin.x + (mouse.x - initialMouseLocation.x),
+            y: initialWindowOrigin.y + (mouse.y - initialMouseLocation.y)
+        ))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragging = false
+        pendingUnzoom = false
+    }
+}
+
 
 /// 独立窗口的「全屏下关窗」兜底 —— 处理逻辑提取自主窗口的 windowShouldClose，供所有共用窗口复用。
 ///

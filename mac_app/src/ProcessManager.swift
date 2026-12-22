@@ -29,6 +29,7 @@ class ProcessManager {
         "/tmp/simpleui_kiwix.pid",
         "/tmp/simpleui_audiocpp.pid",
         "/tmp/simpleui_subtitle_audiocpp.pid",
+        "/tmp/simpleui_index_translate.pid",
         "/tmp/simpleui_subtitle_trans.pid",
         "/tmp/simpleui_subtitle_ml.pid",
         "/tmp/simpleui_translate_quick.pid",

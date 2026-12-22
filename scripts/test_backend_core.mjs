@@ -956,4 +956,128 @@ await test('21. Watershed external engine wiring, protocol, vision guard, and op
   assert.match(svcStateSrc, /if \(state === 'standby'\) return t\('statusStandby'\)/);
 });
 
+// 22. Shared IndexTranslateRuntime (single process, -np 2 dual slots, ref-counted leases)
+await test('22. Shared IndexTranslateRuntime lease lifecycle, singleflight, cancel race, and dual-slot wiring', async () => {
+  const {
+    IndexTranslateRuntime,
+    INDEX_TRANSLATE_PORT,
+    INDEX_TRANSLATE_SLOTS,
+    INDEX_TRANSLATE_CTX_SIZE,
+    INDEX_TRANSLATE_SLOT,
+  } = await import(pathToFileURL(path.join(ROOT, 'server/index_translate_runtime.js')).href);
+
+  assert.strictEqual(INDEX_TRANSLATE_PORT, 1249);
+  assert.strictEqual(INDEX_TRANSLATE_SLOTS, 2);
+  assert.strictEqual(INDEX_TRANSLATE_CTX_SIZE, 5120);
+  assert.deepStrictEqual(INDEX_TRANSLATE_SLOT, { subtitles: 0, quick: 1 });
+
+  let spawns = 0;
+  let kills = 0;
+  let alive = false;
+  let spawnedArgs = null;
+  let healthChecksBeforeReady = 0;
+  const procs = [];
+
+  const rt = new IndexTranslateRuntime({
+    port: 12499,
+    enableWatchdog: false,
+    skipSystemCleanup: true,
+    pollIntervalMs: 5,
+    maxPollAttempts: 20,
+    resolveRuntime: () => ({ ready: true, binPath: '/fake/llama-server', libDir: '/fake/lib' }),
+    spawnImpl: (_bin, args) => {
+      spawns += 1;
+      spawnedArgs = args;
+      healthChecksBeforeReady = 0;
+      const listeners = {};
+      const proc = {
+        pid: 9000 + spawns,
+        killed: false,
+        exitCode: null,
+        stdout: { on: () => {} },
+        stderr: { on: () => {} },
+        on: (ev, cb) => { listeners[ev] = cb; },
+        kill: () => {
+          kills += 1;
+          proc.killed = true;
+          proc.exitCode = 137;
+          alive = false;
+          listeners.exit?.();
+        },
+      };
+      procs.push(proc);
+      return proc;
+    },
+    checkHealthImpl: async () => {
+      if (alive) return true;
+      if (spawns > 0 && procs[procs.length - 1] && !procs[procs.length - 1].killed) {
+        healthChecksBeforeReady += 1;
+        if (healthChecksBeforeReady >= 2) {
+          alive = true;
+          return true;
+        }
+      }
+      return false;
+    },
+  });
+
+  // Verify -np 2 -c 5120 args
+  const args = rt.buildArgs('/fake/model.gguf');
+  assert.ok(args.includes('-np') && args[args.indexOf('-np') + 1] === '2');
+  assert.ok(args.includes('-c') && args[args.indexOf('-c') + 1] === '5120');
+
+  // 1. Concurrent acquire -> single spawn, both succeed
+  const [r1, r2] = await Promise.all([rt.acquire('subtitles'), rt.acquire('quick')]);
+  assert.strictEqual(r1, true);
+  assert.strictEqual(r2, true);
+  assert.strictEqual(spawns, 1);
+  assert.strictEqual(kills, 0);
+  assert.strictEqual(rt.leaseCount(), 2);
+  assert.deepStrictEqual(spawnedArgs.slice(spawnedArgs.indexOf('-np'), spawnedArgs.indexOf('-np') + 4), ['-np', '2', '-c', '5120']);
+
+  // 2. Release one -> stays alive for the other
+  const stoppedAfterFirst = rt.release('subtitles');
+  assert.strictEqual(stoppedAfterFirst, false);
+  assert.strictEqual(kills, 0);
+  assert.strictEqual(rt.hasLease('quick'), true);
+
+  // 3. Release last -> kills immediately
+  const stoppedAfterSecond = rt.release('quick');
+  assert.strictEqual(stoppedAfterSecond, true);
+  assert.strictEqual(kills, 1);
+  assert.strictEqual(rt.leaseCount(), 0);
+
+  // 4. Cancel mid-startup + immediate new acquire by another owner -> clean respawn, no false failure
+  const pCancel = rt.acquire('subtitles');
+  const stoppedMidFlight = rt.release('subtitles');
+  assert.strictEqual(stoppedMidFlight, true);
+  const pQuick = rt.acquire('quick');
+  const [rc, rq] = await Promise.all([pCancel, pQuick]);
+  assert.strictEqual(rc, false);
+  assert.strictEqual(rq, true);
+  assert.strictEqual(rt.hasLease('quick'), true);
+  assert.strictEqual(rt.hasLease('subtitles'), false);
+
+  // 5. forceStop clears all leases and kills immediately
+  rt.forceStop();
+  assert.strictEqual(rt.leaseCount(), 0);
+  assert.strictEqual(alive, false);
+
+  // 6. Verify wiring across subtitle_service, translate_service, proxy, and translation.js
+  const subSrc = fs.readFileSync(path.join(ROOT, 'server/subtitle_service.js'), 'utf8');
+  const transSrc = fs.readFileSync(path.join(ROOT, 'server/translate_service.js'), 'utf8');
+  const proxySrc = fs.readFileSync(path.join(ROOT, 'server/proxy.js'), 'utf8');
+  const engSrc = fs.readFileSync(path.join(ROOT, 'server/subtitles/translation.js'), 'utf8');
+  assert.match(subSrc, /indexTranslateRuntime\.acquire\('subtitles'\)/);
+  assert.match(subSrc, /indexTranslateRuntime\.release\('subtitles'\)/);
+  assert.doesNotMatch(subSrc, /pkill -f "llama-server\.\*--port 1249"/);
+  assert.match(transSrc, /indexTranslateRuntime\.acquire\('quick'\)/);
+  assert.match(transSrc, /indexTranslateRuntime\.release\('quick'\)/);
+  assert.match(transSrc, /indexTranslateRuntime\.forceStop\(\)/);
+  assert.doesNotMatch(transSrc, /const QUICK_PORT = 1248/);
+  assert.match(proxySrc, /indexTranslateRuntime\.init\(\)/);
+  assert.match(proxySrc, /MANAGED_SERVICES[\s\S]*indexTranslateRuntime/);
+  assert.match(engSrc, /payload\.id_slot = slotId/);
+});
+
 console.log(`\n🎉 All ${passed} backend core regression tests passed!`);

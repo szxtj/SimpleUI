@@ -15,89 +15,11 @@ final class MarkdownEditorWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// 顶部 52pt 拖拽带：与主窗口同一套做法 —— 窗口内容伸到标题栏下方
-/// （`.fullSizeContentView`），顶部这一条由本视图接管，可拖动整窗、双击切换标准尺寸。
-///
-/// `hitTest` 让两块区域穿透：
-/// 1. 左侧 78pt —— 红绿黄三个按钮画在标题栏里，被遮住就点不到了；
-/// 2. 右侧功能区 —— 编辑器的「打开 / 保存 / 另存为 / 三态切换」与红绿灯并排，
-///    左边界由页面通过 `{action:"chromeHit", left}` 实时报上来（见 applyChromeHit），
-///    页面没报时按窗口宽度的比例兜底，保证按钮不会整条被吃掉。
-///
-/// （WKWebView 会吞掉鼠标事件，光靠 `isMovableByWindowBackground` 拖不动窗口，
-/// 所以拖拽只能由这一层接管；反过来，这一层不挖洞，网页按钮就点不动。）
-final class MarkdownTitleBarDragView: NSView {
-    private static let trafficLightZone: CGFloat = 78.0
-
-    /// 右侧交互区起点（窗口内容坐标，pt）。nil → 用宽度比例兜底。
-    var interactiveFromLeft: CGFloat?
-
-    /// 兜底比例：还没收到页面上报时，右侧 55% 先让给功能项。
-    /// 宁可拖拽区小一点，也不能让按钮点不动 —— 工具条点不动的观感比拖不动差得多。
-    private static let fallbackInteractiveRatio: CGFloat = 0.55
-
-    /// 双击缩放 / 缩放态拖拽还原（与主窗口同一份实现，见 WindowResizeChrome）
-    weak var resizeChrome: WindowResizeChrome?
-
-    private var dragging = false
-    private var pendingUnzoom = false
-    private var initialMouseLocation = NSPoint.zero
-    private var initialWindowOrigin = NSPoint.zero
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        // point 是 superview 坐标系
-        guard frame.contains(point) else { return nil }
-        let localPoint = convert(point, from: superview)
-        if localPoint.x < Self.trafficLightZone { return nil }
-        let holeStart = interactiveFromLeft
-            ?? (bounds.width * (1 - Self.fallbackInteractiveRatio))
-        if localPoint.x >= holeStart { return nil }
-        return self
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let win = window else { return }
-        if event.clickCount >= 2 {
-            // 与主窗口一致：走带遮罩的自定义缩放，而不是系统的 performZoom
-            resizeChrome?.toggleZoomAnimated()
-            return
-        }
-        dragging = true
-        initialMouseLocation = NSEvent.mouseLocation
-        initialWindowOrigin = win.frame.origin
-        pendingUnzoom = resizeChrome?.isZoomed ?? false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard dragging, let win = window else { return }
-        let mouse = NSEvent.mouseLocation
-
-        // 缩放态下首次实际拖动：先还原到原尺寸再无缝续拖（macOS 习惯）
-        if pendingUnzoom {
-            guard let restore = resizeChrome?.unzoomForTitleBarDrag(at: mouse, start: initialMouseLocation) else {
-                return
-            }
-            initialMouseLocation = mouse
-            initialWindowOrigin = restore.origin
-            pendingUnzoom = false
-            return
-        }
-
-        win.setFrameOrigin(NSPoint(
-            x: initialWindowOrigin.x + (mouse.x - initialMouseLocation.x),
-            y: initialWindowOrigin.y + (mouse.y - initialMouseLocation.y)
-        ))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        dragging = false
-        pendingUnzoom = false
-    }
-
-    override var mouseDownCanMoveWindow: Bool { true }
-}
-
 final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    private static let trafficLightZone: CGFloat = 78.0
+    /// 兜底比例：还没收到页面上报时，右侧 55% 先让给功能项。
+    private static let fallbackInteractiveRatio: CGFloat = 0.55
+    private var interactiveFromLeft: CGFloat?
     private static let defaultWidth: CGFloat = 1120
     private static let defaultHeight: CGFloat = 780
     private static let minWidth: CGFloat = 720
@@ -105,7 +27,7 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
 
     private var panel: MarkdownEditorWindow?
     private var webView: WKWebView?
-    private var dragView: MarkdownTitleBarDragView?
+    private var dragView: TitleBarDragView?
     private var webReady = false
     private var navRetryCount = 0
     /// 尺寸遮罩 + 双击缩放（与主窗口共用，见 WindowResizeChrome）
@@ -193,8 +115,15 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
     /// 顶部 52pt 拖拽带（与前端预留的 52px 留白带等高，保证盖住的都是非交互区域）
     private func installDragArea(in panel: MarkdownEditorWindow) {
         guard let contentView = panel.contentView else { return }
-        let drag = MarkdownTitleBarDragView()
+        let drag = TitleBarDragView()
         drag.translatesAutoresizingMaskIntoConstraints = false
+        drag.isDraggableAt = { [weak self] x, totalWidth in
+            guard let self = self else { return false }
+            if x < Self.trafficLightZone { return false }
+            let holeStart = self.interactiveFromLeft
+                ?? (totalWidth * (1 - Self.fallbackInteractiveRatio))
+            return x < holeStart
+        }
         contentView.addSubview(drag, positioned: .above, relativeTo: webView)
         dragView = drag
         NSLayoutConstraint.activate([
@@ -326,7 +255,7 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
         let left = CGFloat(raw)
         guard left > 0, let win = panel else { return }
         let clamped = min(max(left - 6, 118), win.frame.width)
-        dragView?.interactiveFromLeft = clamped
+        interactiveFromLeft = clamped
     }
 
     private func applyDocumentState(_ dict: [String: Any]) {

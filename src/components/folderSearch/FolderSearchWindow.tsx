@@ -58,6 +58,7 @@ export const FolderSearchWindow: React.FC = () => {
   const { t } = useI18n();
   const [items, setItems] = useState<IndexItem[]>([]);
   const [embed, setEmbed] = useState<EmbedStatus | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<Hit[]>([]);
@@ -86,6 +87,30 @@ export const FolderSearchWindow: React.FC = () => {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // 动态上报顶栏右侧交互区左边界给原生拖拽层（与 Markdown 编辑器 chromeHit 同一约定）：
+  // 未选中文件夹时整条顶栏右侧都可拖窗，选中后仅穿透「列表 / 网格 / 暂停」按钮本身。
+  const reportChromeHit = useCallback(() => {
+    const el = toolbarRef.current;
+    if (!el) {
+      post('chromeHit', { left: window.innerWidth + 100 });
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    post('chromeHit', { left: Math.max(78, Math.floor(rect.left) - 8) });
+  }, []);
+
+  useEffect(() => {
+    reportChromeHit();
+    const ro = new ResizeObserver(reportChromeHit);
+    ro.observe(document.documentElement);
+    if (toolbarRef.current) ro.observe(toolbarRef.current);
+    window.addEventListener('resize', reportChromeHit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', reportChromeHit);
+    };
+  }, [reportChromeHit, active?.id, active?.paused, view, t]);
 
   // 原生选完文件夹后回调：直接把列表拉新（页面不需要重新加载）
   useEffect(() => {
@@ -331,7 +356,7 @@ export const FolderSearchWindow: React.FC = () => {
           )}
           <div className="flex-1" />
           {active && (
-            <>
+            <div ref={toolbarRef} className="flex items-center gap-2.5 flex-shrink-0">
               <button
                 onClick={() => setView('list')}
                 className={`h-7 px-2.5 rounded-full text-xs flex items-center gap-1.5 border transition-colors ${
@@ -359,7 +384,7 @@ export const FolderSearchWindow: React.FC = () => {
                 {active.paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                 {active.paused ? t('folderSearchResume') : t('folderSearchPause')}
               </button>
-            </>
+            </div>
           )}
         </div>
 

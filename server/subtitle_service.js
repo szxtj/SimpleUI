@@ -31,6 +31,15 @@ import { ModelStaging, sweepStaleStaging, removeModelEntries } from './download_
 import { SubtitleError, SubtitleMlHelper } from './subtitles/ml_helper.js';
 import { SatSegmenter } from './subtitles/segmenter.js';
 import { TranslationEngine } from './subtitles/translation.js';
+import {
+  indexTranslateRuntime,
+  SUBTITLE_MODELS_DIR,
+  INDEX_TRANSLATE_PORT,
+  INDEX_TRANSLATE_SLOT,
+  resolveLlamaRuntime,
+} from './index_translate_runtime.js';
+
+export { SUBTITLE_MODELS_DIR, resolveLlamaRuntime };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,17 +49,14 @@ const userConfigDir = path.join(HOME, 'Library', 'Application Support', 'SimpleU
 const CONFIG_FILE = path.join(userConfigDir, 'subtitles_config.json');
 
 // PID 文件（与 ttf_service / asr_service 统一纳入 watchdog 与启动/退出清扫体系）
+// 共享翻译 llama-server (1249) 已统一收归 index_translate_runtime.js 管理
 const ASR_PID_FILE = '/tmp/simpleui_subtitle_audiocpp.pid'; // audiocpp_server (R2T2 流式 ASR, 端口 1250)
-const TRANS_PID_FILE = '/tmp/simpleui_subtitle_trans.pid'; // llama-server (Index-Translate, 端口 1249)
 const ML_PID_FILE = '/tmp/simpleui_subtitle_ml.pid'; // Swift CoreML helper (SaT 断句)
 
 // 字幕 ASR 服务（audio.cpp）端口与派生配置文件
 const ASR_SERVER_PORT = 1250;
 const ASR_SERVER_JSON = path.join(userConfigDir, 'subtitles_asr_server.json');
 const ASR_SERVER_MODEL_ID = 'r2t2-asr-stream';
-
-// 专属隔离模型目录（标准内置文件夹）
-export const SUBTITLE_MODELS_DIR = path.join(userConfigDir, 'models', 'subtitles_pipeline');
 
 // 官方源与国内高速镜像源定义
 const DOWNLOAD_SOURCES = [
@@ -194,42 +200,6 @@ function isPidAlive(pid) {
   } catch {
     return false;
   }
-}
-
-/**
- * 解析标准内置文件夹中的 llama-server 及其动态库目录：
- *   1. App 包内内置目录: Contents/Resources/llama/{bin/llama-server, lib}
- *   2. 开发态项目内置目录: bin/llama/{bin/llama-server, lib}
- *   3. 用户级标准内置目录: ~/Library/Application Support/SimpleUI/runtime/llama/{bin/llama-server, lib}
- */
-export function resolveLlamaRuntime() {
-  // 只认三处确定性位置：随包（__dirname 推导，任意安装路径都成立）、开发内置、
-  // 用户级标准目录；不做系统 PATH（homebrew /usr/local）与硬编码安装路径兜底。
-  const roots = [
-    path.resolve(__dirname, '../llama'),
-    path.resolve(__dirname, '../bin/llama'),
-    path.join(userConfigDir, 'runtime', 'llama'),
-  ];
-
-  for (const root of roots) {
-    const binPath = path.join(root, 'bin', 'llama-server');
-    if (fs.existsSync(binPath)) {
-      const libDir = path.join(root, 'lib');
-      return {
-        ready: true,
-        binPath,
-        libDir: fs.existsSync(libDir) ? libDir : path.dirname(binPath),
-        bundled: !root.startsWith(userConfigDir),
-      };
-    }
-  }
-
-  return {
-    ready: false,
-    binPath: null,
-    libDir: path.join(userConfigDir, 'runtime', 'llama', 'lib'),
-    bundled: false,
-  };
 }
 
 function resolveAudiocppRuntime() {
@@ -694,18 +664,19 @@ class SubtitleService {
     this.state = 'idle';
     this.fatalError = null;
 
-    // 后台服务与推理状态
+    // 后台服务与推理状态（共享翻译进程由 indexTranslateRuntime 托管）
     this.asrEngine = new SubtitleAsrEngine();
-    this.transProc = null;
-    this.transStartingPromise = null;
     this.watchdogs = new Map();
     this.healthTimer = null;
-    this.transAlive = false;
 
-    // CoreML helper + SOTA 断句 + 单句翻译
+    // CoreML helper + SOTA 断句 + 单句翻译（固定使用共享双槽运行时槽位 0）
     this.mlHelper = null;
     this.segmenter = null;
-    this.translator = new TranslationEngine({ port: 1249, timeoutMs: 15000 });
+    this.translator = new TranslationEngine({
+      port: INDEX_TRANSLATE_PORT,
+      timeoutMs: 15000,
+      slotId: INDEX_TRANSLATE_SLOT.subtitles,
+    });
 
     // 连续的 ASR 流状态
     this.asrSession = null;
@@ -876,13 +847,11 @@ class SubtitleService {
   }
 
   /**
-   * 启动时与退出时清理任何上次残留的孤儿字幕进程（audiocpp_server 1250 与端口 1249 的 llama-server）
+   * 清理字幕专属孤儿进程（audiocpp_server 1250 与 subtitle_ml_helper）。
+   * 共享翻译 llama-server (1249) 由 indexTranslateRuntime 独立管理，绝不在此误杀快速翻译正在复用的实例。
    */
   cleanStaleProcesses() {
-    for (const [pidFile, sig] of [
-      [ASR_PID_FILE, 'SIGKILL'],
-      [TRANS_PID_FILE, 'SIGKILL'],
-    ]) {
+    for (const [pidFile, sig] of [[ASR_PID_FILE, 'SIGKILL']]) {
       const pid = readPidFile(pidFile);
       if (isPidAlive(pid)) {
         try {
@@ -909,22 +878,17 @@ class SubtitleService {
       execSync('pkill -f "audiocpp_server.*subtitles_asr_server.json"', { stdio: 'ignore' });
     } catch {}
     try {
-      execSync('pkill -f "llama-server.*--port 1249"', { stdio: 'ignore' });
-    } catch {}
-    try {
       execSync('pkill -x "subtitle_ml_helper"', { stdio: 'ignore' });
     } catch {}
   }
 
   /**
-   * 为三个受管子进程各注册一个「父进程死亡」兜底看门狗（ASR / 翻译 / CoreML helper）。
-   * helper 正常情况下会因 stdin EOF 自行退出，但两种情况例外：代理侧丢了 proc 引用的竞态、
-   * 或 helper 卡在 CoreML prediction 里收不到 EOF —— 那时只有看门狗能收尸。
+   * 为字幕专属子进程注册「父进程死亡」兜底看门狗（ASR / CoreML helper）。
+   * 共享翻译进程由 indexTranslateRuntime 自行看护。
    */
   ensureWatchdogs() {
     const specs = [
       { pidFile: ASR_PID_FILE, binaryBasename: 'audiocpp_server' },
-      { pidFile: TRANS_PID_FILE, binaryBasename: 'llama-server' },
       { pidFile: ML_PID_FILE, binaryBasename: 'subtitle_ml_helper' },
     ];
     for (const spec of specs) {
@@ -1629,22 +1593,11 @@ class SubtitleService {
   }
 
   /**
-   * 只停掉端口 1249 的翻译 llama-server。
-   * 快速翻译服务（translate_service.js）在空闲回收时复用它 ——
-   * 模型文件、运行时、启动参数与字幕服务完全一致，因此不需要第二套拉起逻辑。
+   * 仅释放字幕侧对共享 Index-Translate 运行时的租约。
+   * 若快速翻译仍在复用，进程会继续保持运行；否则立即释放统一内存。
    */
   stopTransServer() {
-    if (this.transProc) {
-      try {
-        this.transProc.kill('SIGKILL');
-      } catch {}
-      this.transProc = null;
-    }
-    this.transAlive = false;
-    this.transStartingPromise = null;
-    try {
-      if (fs.existsSync(TRANS_PID_FILE)) fs.unlinkSync(TRANS_PID_FILE);
-    } catch {}
+    indexTranslateRuntime.release('subtitles');
   }
 
   async shutdownSync() {
@@ -1716,116 +1669,7 @@ class SubtitleService {
   }
 
   async ensureTransServer() {
-    if (this.transProc && !this.transProc.killed && (await this.checkHealth(1249))) {
-      this.transAlive = true;
-      return true;
-    }
-    if (this.transStartingPromise) return this.transStartingPromise;
-    this.transStartingPromise = this._ensureTransServerInternal().finally(() => {
-      this.transStartingPromise = null;
-    });
-    return this.transStartingPromise;
-  }
-
-  async _ensureTransServerInternal() {
-    let transAlive = await this.checkHealth(1249);
-    if (transAlive && !this.transProc) {
-      this.transAlive = true;
-      return true;
-    }
-    if (!transAlive && !this.transProc) {
-      try {
-        execSync('pkill -f "llama-server.*--port 1249"', { stdio: 'ignore' });
-      } catch {}
-      const llamaRuntime = resolveLlamaRuntime();
-      if (!llamaRuntime.ready || !llamaRuntime.binPath) {
-        console.error('[Subtitles] 未找到内置 llama-server 运行时');
-        return false;
-      }
-      const fallbackLibDir = path.join(userConfigDir, 'runtime', 'llama', 'lib');
-      const dyldPath = [llamaRuntime.libDir, fallbackLibDir, process.env.DYLD_LIBRARY_PATH]
-        .filter(Boolean)
-        .join(':');
-      const transModel = path.join(SUBTITLE_MODELS_DIR, 'index_translate_2b_q4_k_m.gguf');
-      console.log('[Subtitles] [3/3] 正在加载 Index-Translate-2B Metal 翻译服务 (端口 1249)...');
-      const proc = spawn(
-        llamaRuntime.binPath,
-        [
-          '-m',
-          transModel,
-          '--host',
-          '127.0.0.1',
-          '--port',
-          '1249',
-          '-ngl',
-          '99',
-          '-fa',
-          'on',
-          '-np',
-          '1',
-          '-c',
-          '1024',
-          '--cache-reuse',
-          '64',
-          '--jinja',
-          '--reasoning',
-          'off',
-        ],
-        {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: {
-            ...process.env,
-            DYLD_LIBRARY_PATH: dyldPath,
-            DYLD_FALLBACK_LIBRARY_PATH: dyldPath,
-          },
-        }
-      );
-      this.transProc = proc;
-      let logStream = null;
-      try {
-        const logPath = path.join(HOME, 'Library', 'Logs', 'simpleui-subtitle-trans.log');
-        fs.mkdirSync(path.dirname(logPath), { recursive: true });
-        logStream = fs.createWriteStream(logPath, { flags: 'w' });
-      } catch {}
-      const capture = (d) => {
-        try {
-          logStream?.write(d);
-        } catch {}
-      };
-      proc.stdout?.on('data', capture);
-      proc.stderr?.on('data', capture);
-      try {
-        if (proc.pid) fs.writeFileSync(TRANS_PID_FILE, String(proc.pid));
-      } catch {}
-      let exitedEarly = false;
-      proc.on('exit', () => {
-        exitedEarly = true;
-        if (this.transProc === proc) {
-          this.transProc = null;
-          this.transAlive = false;
-          try {
-            if (fs.existsSync(TRANS_PID_FILE)) fs.unlinkSync(TRANS_PID_FILE);
-          } catch {}
-        }
-      });
-      for (let i = 0; i < 120; i++) {
-        if (exitedEarly) break;
-        await new Promise((r) => setTimeout(r, 300));
-        if (await this.checkHealth(1249)) {
-          transAlive = true;
-          break;
-        }
-      }
-      if (!transAlive) {
-        try {
-          proc.kill('SIGKILL');
-        } catch {}
-        this.transProc = null;
-        return false;
-      }
-    }
-    this.transAlive = transAlive;
-    return transAlive;
+    return indexTranslateRuntime.acquire('subtitles');
   }
 
   async ensureServersRunning(expectedGen = this.sessionGeneration) {
@@ -1875,8 +1719,8 @@ class SubtitleService {
 
   async healthCheckLoop() {
     if (!this.modelsLoaded || (this.state !== 'listening' && this.state !== 'finishing')) return;
-    if (!(await this.checkHealth(1249))) {
-      this.fail(new SubtitleError('translation', 'SERVICE_LOST', '翻译服务 (1249) 掉线'));
+    if (!(await indexTranslateRuntime.checkHealth())) {
+      this.fail(new SubtitleError('translation', 'SERVICE_LOST', `共享翻译服务 (${INDEX_TRANSLATE_PORT}) 掉线`));
       return;
     }
     if (!this.asrEngine.isAlive() || !(await this.asrEngine.checkHealth())) {
@@ -1903,7 +1747,7 @@ class SubtitleService {
     const check = this.checkModelsReadiness();
     const runtime = this.checkRuntimeReadiness();
     return {
-      port: 1249,
+      port: INDEX_TRANSLATE_PORT,
       asrPort: ASR_SERVER_PORT,
       running: this.isRunning,
       paused: this.isPaused,

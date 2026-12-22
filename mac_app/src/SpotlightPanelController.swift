@@ -27,15 +27,6 @@ class SpotlightDragView: NSView {
     func updatePage(pageKind: String, depth: Int) {
         self.currentPage = pageKind
         self.pageDepth = depth
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, let win = self.window else { return }
-            win.invalidateCursorRects(for: self)
-        }
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        window?.invalidateCursorRects(for: self)
     }
 
     /// Determines the draggable horizontal range `(minX, maxX)` for the current page layout.
@@ -112,16 +103,6 @@ class SpotlightDragView: NSView {
         window.performDrag(with: event)
         isDragging = false
         onDidDrag?(window.frame.origin)
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        guard let range = draggableXRange() else { return }
-        let draggableWidth = range.maxX - range.minX
-        if draggableWidth > 0 {
-            let draggableRect = NSRect(x: range.minX, y: 0, width: draggableWidth, height: bounds.height)
-            addCursorRect(draggableRect, cursor: isDragging ? .closedHand : .openHand)
-        }
     }
 }
 
@@ -440,9 +421,7 @@ class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNa
         isProgrammaticAnimating = false
         if panel.isVisible {
             panel.contentView?.layoutSubtreeIfNeeded()
-            if let dragView = self.dragView {
-                panel.invalidateCursorRects(for: dragView)
-            }
+        // Note: cursor stays standard macOS arrow across all draggable titlebars
         }
     }
 

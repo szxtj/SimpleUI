@@ -2,154 +2,15 @@ import Cocoa
 import WebKit
 import UniformTypeIdentifiers
 
-class TitleBarDragView: NSView {
-    var isSidebarOpen: Bool = true
-    var isWikiPanelOpen: Bool = false
-    /** 右侧面板当前宽度（由前端 usePanelWidth 通过 setPanelWidth 同步；关闭时忽略） */
-    var panelWidth: CGFloat = 440.0
-
-    // —— 手动拖拽状态（不用 performDrag，是为了在最大尺寸下拖动时能先还原原尺寸再继续拖）——
-    private var dragging = false
-    private var initialMouseLocation = NSPoint.zero
-    private var initialWindowOrigin = NSPoint.zero
-    /** 本次按下时处于自定义缩放态；实际位移超过阈值时先还原原尺寸、再无缝继续拖 */
-    private var pendingUnzoom = false
-    private static let unzoomDragThreshold: CGFloat = 4.0
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        // point passed to hitTest is in superview's coordinate system!
-        guard frame.contains(point) else { return nil }
-
-        let localPoint = convert(point, from: superview)
-        let x = localPoint.x
-        let totalWidth = bounds.width
-
-        // Mirror the web layout constants (Sidebar.tsx / usePanelWidth.ts)
-        let sidebarWidth: CGFloat = 260.0
-
-        let liveWidth: CGFloat = isWikiPanelOpen ? panelWidth : 0.0
-        let chatRight: CGFloat = totalWidth - liveWidth
-
-        // 1. Native macOS Traffic Lights (x: 0 ... 78):
-        // Always pass through so close/minimize/zoom buttons work!
-        if x < 78.0 {
-            return nil
-        }
-
-        // 2. 右侧面板顶栏（x: chatRight ... totalWidth）：
-        // 现在这里整条都是**标签栏**（标签 / + / 收起），全部必须可点 → 整块穿透。
-        // 面板不再是"拖拽区"，拖窗交给对话区顶栏与左侧栏顶栏。
-        if isWikiPanelOpen && x >= chatRight {
-            return nil
-        }
-
-        // 3. Sessions Sidebar header (x: 0 ... sidebarWidth)
-        if isSidebarOpen {
-            // Collapse button on the far-right of the sidebar: x: (260 - 45) ... 260
-            if x >= (sidebarWidth - 45.0) && x <= sidebarWidth {
-                return nil // Click Collapse Sidebar button!
-            }
-            // Between 78 and (sidebarWidth - 45): EMPTY TOP OF SIDEBAR!
-            if x < sidebarWidth {
-                return self // Drag window!
-            }
-        } else {
-            // Sidebar is COLLAPSED (width = 0):
-            // Open Sidebar button: x: 78 ... 122
-            if x >= 78.0 && x <= 122.0 {
-                return nil // Click Open Sidebar!
-            }
-        }
-
-        // 4. Chat View header (x: sidebarWidth/122 ... chatRight)
-        // 4a. Right tools (Shrink-to-Spotlight always rendered, Knowledge Panel
-        //     toggle while the panel is closed) sit in the column's right ~100px.
-        //     NOTE: these are positioned relative to the *chat column*, which ends
-        //     at chatRight — using totalWidth here made the Shrink button
-        //     unclickable whenever the knowledge panel was open.
-        if x >= (chatRight - 100.0) {
-            return nil
-        }
-
-        // 4b. Model Selector button: starts at the column's left edge (or right
-        //     after the Open-Sidebar button when the sidebar is collapsed).
-        let modelLeft: CGFloat = isSidebarOpen ? sidebarWidth : 122.0
-        let modelRight = min(modelLeft + 210.0, chatRight - 100.0)
-        if x >= modelLeft && x <= modelRight {
-            return nil // Click Model Selector!
-        }
-
-        // 4c. Empty title bar in the Chat View: drag window!
-        return self
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        // 双击顶部栏 → 在「非全屏的最大尺寸」与原尺寸之间切换（macOS 应用常见行为）。
-        // 两个方向**都由双击触发**；单击/拖动不再触发还原（2026-09-28 用户要求统一）。
-        if event.clickCount >= 2 {
-            (window?.windowController as? MainWindowController)?.toggleZoomAnimated()
-            return
-        }
-        let controller = window?.windowController as? MainWindowController
-        // 动画进行中用户按下鼠标：停掉动画，把窗口交给拖拽，避免两套帧互相打架
-        controller?.cancelZoomAnimation()
-        guard let win = window else { return }
-        dragging = true
-        initialMouseLocation = NSEvent.mouseLocation
-        initialWindowOrigin = win.frame.origin
-        pendingUnzoom = controller?.isZoomed ?? false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard dragging, let win = window else { return }
-        let mouse = NSEvent.mouseLocation
-
-        // 最大尺寸下首次实际拖动：先还原原尺寸（光标保持在标题栏上
-        // 相同的相对水平位置、相同的"距顶边"高度，与原生 macOS 一致），随后无缝续拖
-        if pendingUnzoom {
-            let dx = mouse.x - initialMouseLocation.x
-            let dy = mouse.y - initialMouseLocation.y
-            guard sqrt(dx * dx + dy * dy) >= TitleBarDragView.unzoomDragThreshold else { return }
-            guard let controller = window?.windowController as? MainWindowController,
-                  var restore = controller.consumePreZoomFrame() else {
-                pendingUnzoom = false
-                return
-            }
-            restore.size.width = max(restore.width, win.minSize.width)
-            restore.size.height = max(restore.height, win.minSize.height)
-            let relativeX = (mouse.x - win.frame.minX) / win.frame.width
-            let topOffset = win.frame.maxY - mouse.y
-            restore.origin.x = mouse.x - restore.width * relativeX
-            restore.origin.y = mouse.y - restore.height + topOffset
-            // 最大化按住顶栏拖拽：加上遮罩，遮盖单次重排并平滑淡出，彻底告别卡顿
-            controller.unzoomAndDragWithOverlay(targetFrame: restore)
-            // 以还原瞬间为新的拖拽基准，后续位移无缝衔接
-            initialMouseLocation = mouse
-            initialWindowOrigin = restore.origin
-            pendingUnzoom = false
-            return
-        }
-
-        let deltaX = mouse.x - initialMouseLocation.x
-        let deltaY = mouse.y - initialMouseLocation.y
-        win.setFrameOrigin(NSPoint(x: initialWindowOrigin.x + deltaX, y: initialWindowOrigin.y + deltaY))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        dragging = false
-        pendingUnzoom = false
-    }
-
-    override var mouseDownCanMoveWindow: Bool {
-        return true
-    }
-}
-
 class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private var webView: WKWebView!
     private var navRetryCount = 0
     private var pendingSettingsTab: String?
     private var dragView: TitleBarDragView!
+    private var isSidebarOpen: Bool = true
+    private var isWikiPanelOpen: Bool = false
+    /// 右侧面板当前宽度（由前端 usePanelWidth 通过 setPanelWidth 同步；关闭时忽略）
+    private var panelWidth: CGFloat = 440.0
     /// 窗口尺寸遮罩 + 双击缩放（与 Markdown 编辑器窗口共用，见 WindowResizeChrome）
     private var resizeChrome: WindowResizeChrome!
     var onShrinkToSpotlight: ((String?, Bool) -> Void)?
@@ -253,6 +114,34 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
 
         dragView = TitleBarDragView()
         dragView.translatesAutoresizingMaskIntoConstraints = false
+        dragView.isDraggableAt = { [weak self] x, totalWidth in
+            guard let self = self else { return false }
+            let sidebarWidth: CGFloat = 260.0
+            let liveWidth: CGFloat = self.isWikiPanelOpen ? self.panelWidth : 0.0
+            let chatRight: CGFloat = totalWidth - liveWidth
+
+            // 1. 原生红绿灯区域（x: 0 ... 78）
+            if x < 78.0 { return false }
+
+            // 2. 右侧面板标签栏区域整块穿透
+            if self.isWikiPanelOpen && x >= chatRight { return false }
+
+            // 3. 左侧会话栏顶栏
+            if self.isSidebarOpen {
+                if x >= (sidebarWidth - 45.0) && x <= sidebarWidth { return false }
+                if x < sidebarWidth { return true }
+            } else {
+                if x >= 78.0 && x <= 122.0 { return false }
+            }
+
+            // 4. 对话区顶栏（右侧工具按钮 + 固定模型名按钮穿透）
+            if x >= (chatRight - 100.0) { return false }
+            let modelLeft: CGFloat = self.isSidebarOpen ? sidebarWidth : 122.0
+            let modelRight = min(modelLeft + 210.0, chatRight - 100.0)
+            if x >= modelLeft && x <= modelRight { return false }
+
+            return true
+        }
         contentView.addSubview(dragView, positioned: .above, relativeTo: webView)
 
         NSLayoutConstraint.activate([
@@ -265,8 +154,9 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
 
     private func setupResizeOverlay() {
         guard let win = window else { return }
-        // 尺寸遮罩 + 双击缩放交给共用组件；Markdown 编辑器窗口用的是同一份实现
+        // 尺寸遮罩 + 双击缩放交给共用组件；Markdown 编辑器与文件夹检索共用同一份实现
         resizeChrome = WindowResizeChrome(window: win, webView: webView, above: dragView)
+        dragView.resizeChrome = resizeChrome
     }
 
     func updateWindowMinSize(isSidebarOpen: Bool) {
@@ -274,7 +164,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
         // 宽度模型与前端 src/layout.ts 一致：
         //   窗口最小宽 = 左栏(0/260) + 中部最小 460 + 右栏(0/面板宽)
         // 左右两栏宽度固定，只有中部可伸缩 —— 拖动窗口边缘时右栏宽度锁死。
-        let livePanelWidth: CGFloat = (dragView?.isWikiPanelOpen == true) ? (dragView?.panelWidth ?? 0) : 0
+        let livePanelWidth: CGFloat = isWikiPanelOpen ? panelWidth : 0
         let leftWidth: CGFloat = isSidebarOpen ? 260.0 : 0.0
         let minWidth: CGFloat = leftWidth + 460.0 + livePanelWidth
         let minHeight: CGFloat = 400.0
@@ -370,15 +260,15 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
             // When any modal (like Settings) is open, hide dragView so all clicks pass straight to webView
             dragView?.isHidden = isOpen
         } else if message.name == "setSidebarOpen", let isOpen = message.body as? Bool {
-            dragView?.isSidebarOpen = isOpen
+            isSidebarOpen = isOpen
             updateWindowMinSize(isSidebarOpen: isOpen)
         } else if message.name == "setWikiPanelOpen", let isOpen = message.body as? Bool {
-            dragView?.isWikiPanelOpen = isOpen
-            updateWindowMinSize(isSidebarOpen: dragView?.isSidebarOpen ?? true)
+            isWikiPanelOpen = isOpen
+            updateWindowMinSize(isSidebarOpen: isSidebarOpen)
         } else if message.name == "setPanelWidth", let width = message.body as? Double {
             // 面板左沿可拖拽改宽：只记值 + 重算最小宽度，不动窗口实际尺寸
-            dragView?.panelWidth = CGFloat(width)
-            updateWindowMinSize(isSidebarOpen: dragView?.isSidebarOpen ?? true)
+            panelWidth = CGFloat(width)
+            updateWindowMinSize(isSidebarOpen: isSidebarOpen)
         } else if message.name == "growWindow", let dict = message.body as? [String: Any] {
             // 展开/收起侧边栏：窗口同步伸缩，让中部对话列宽度不变
             let delta = (dict["delta"] as? Double) ?? 0

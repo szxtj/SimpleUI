@@ -17,11 +17,13 @@ function cleanTranslation(text) {
 
 
 export class TranslationEngine {
-  constructor({ port = 1249, timeoutMs = 15000, maxTokens = 128 } = {}) {
+  constructor({ port = 1249, timeoutMs = 15000, maxTokens = 128, slotId = null } = {}) {
     this.port = port;
     this.timeoutMs = timeoutMs;
     // 字幕是逐句翻译，128 足够；快速翻译整段选区时按块长度放大这个上限。
     this.maxTokens = maxTokens;
+    // 共享双槽 llama-server 时的槽位编号（字幕 0 / 快速翻译 1），避免互相冲掉前缀缓存。
+    this.slotId = Number.isInteger(slotId) && slotId >= 0 ? slotId : null;
   }
 
   translate(text, sourceLang, targetLang, options = {}) {
@@ -41,12 +43,18 @@ export class TranslationEngine {
       `请将以下${sourceName}文本翻译为${targetName}，直接输出翻译结果，不要进行任何解释。\n\n` +
       source;
 
-    const body = JSON.stringify({
+    const slotId =
+      Number.isInteger(options.slotId) && options.slotId >= 0 ? options.slotId : this.slotId;
+    const payload = {
       messages: [{ role: 'user', content: prompt }],
       max_tokens: options.maxTokens || this.maxTokens,
       temperature: 0,
       chat_template_kwargs: { enable_thinking: false },
-    });
+    };
+    if (slotId !== null) {
+      payload.id_slot = slotId;
+    }
+    const body = JSON.stringify(payload);
 
     return new Promise((resolve, reject) => {
       const req = http.request(

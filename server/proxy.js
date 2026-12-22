@@ -203,6 +203,7 @@ import { asrService } from './asr_service.js';
 import { mediaService } from './media_service.js';
 import { subtitleService } from './subtitle_service.js';
 import { translateService } from './translate_service.js';
+import { indexTranslateRuntime } from './index_translate_runtime.js';
 import { ttsService } from './tts_service.js';
 import { ocrService } from './ocr_service.js';
 import { folderIndexService } from './folder_index_service.js';
@@ -229,6 +230,7 @@ const MANAGED_SERVICES = [
   asrService,
   subtitleService,
   translateService,
+  indexTranslateRuntime,
   ttsService,
   ocrService,
   folderIndexService,
@@ -502,6 +504,8 @@ server.on('listening', () => {
   ttfService.init();
   // 语音识别服务随 SimpleUI 自动启动（enabled 开关在设置页语音卡片中控制）
   asrService.init();
+  // 共享 Index-Translate-2B 运行时初始化（清扫孤儿进程 + 挂载看门狗，不预加载模型）
+  indexTranslateRuntime.init();
   // 实时双语字幕服务初始化
   subtitleService.init();
   // 快速翻译服务初始化（只装空闲回收定时器，不预加载任何模型）

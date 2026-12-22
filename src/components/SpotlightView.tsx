@@ -952,7 +952,7 @@ export const SpotlightView: React.FC = () => {
       <div className="w-full h-full flex flex-col bg-white dark:bg-[#1c1d22] border border-black/10 dark:border-white/10 rounded-[22px] overflow-hidden text-[#1f2328] dark:text-[#f1f3f7] select-none">
         {/* Top Header Row */}
         {/* 高度与页面二级头严格一致（52 含底边）：开页面时顶部带子不换厚度 → 内容不上跳 */}
-        <div className="flex h-[52px] items-center justify-between px-4 border-b border-black/5 dark:border-white/5 cursor-grab active:cursor-grabbing select-none">
+        <div className="flex h-[52px] items-center justify-between px-4 border-b border-black/5 dark:border-white/5 select-none">
           <div className="flex items-center gap-2.5">
             <button
               onClick={closeSpotlightWindow}

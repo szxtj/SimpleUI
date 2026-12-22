@@ -452,8 +452,9 @@ export const SubtitleOverlay: React.FC = () => {
     }
   };
 
-  // 窗口位置拖动
+  // 窗口位置拖动：交给原生 performDrag(with:) 处理，与 Spotlight / 快捷翻译保持一致
   const handleMouseDownOnHeader = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button') || (e.target as HTMLElement).closest('[data-no-drag]')) {
       return;
     }
@@ -461,34 +462,16 @@ export const SubtitleOverlay: React.FC = () => {
     setShowSourceMenu(false);
     setShowTargetMenu(false);
     e.preventDefault();
-    let lastX = e.screenX;
-    let lastY = e.screenY;
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const dx = moveEvent.screenX - lastX;
-      const dy = moveEvent.screenY - lastY;
-      lastX = moveEvent.screenX;
-      lastY = moveEvent.screenY;
-      try {
-        (window as any).webkit?.messageHandlers?.subtitleOverlay?.postMessage({
-          action: 'moveWindow',
-          dx,
-          dy,
-        });
-      } catch {}
-    };
-
-    const handleMouseUp = () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    try {
+      (window as any).webkit?.messageHandlers?.subtitleOverlay?.postMessage({
+        action: 'startDrag',
+      });
+    } catch {}
   };
 
   // 窗口右下角尺寸拉伸（宽度平滑缩放，高度按 2+2、3+3、4+4... 行数档位自动吸附）
   const handleMouseDownOnResize = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     let lastX = e.screenX;
@@ -744,7 +727,7 @@ export const SubtitleOverlay: React.FC = () => {
         {/* 顶部控制栏（固定 38px 高度） */}
         <div
           onMouseDown={handleMouseDownOnHeader}
-          className="h-[38px] flex items-center justify-between px-4 border-b border-white/[0.08] text-[12px] cursor-move select-none shrink-0"
+          className="h-[38px] flex items-center justify-between px-4 border-b border-white/[0.08] text-[12px] select-none shrink-0"
         >
           {/* 左侧：声音源 / 翻译目标语言 / 关闭原文 / 字体大小 */}
           <div className="flex items-center gap-3.5 text-neutral-100" style={{ textShadow: '0 1px 2px rgba(0,0,0,0.7)' }}>

@@ -14,65 +14,15 @@ final class FolderSearchWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// 开放式顶栏拖拽层：窗口内容伸到标题栏下方，顶部 52pt 由本视图接管。
-/// 左侧 78pt 让给红绿灯按钮（否则点不到）。
-final class FolderSearchTitleBarDragView: NSView {
-    private static let trafficLightZone: CGFloat = 78.0
-    /// 右上方是「列表 / 网格 / 暂停」三个按钮（见 FolderSearchWindow.tsx 的顶栏），
-    /// 这段宽度必须整体穿透，否则原生拖拽层会把点击吃掉 —— 表现就是「按钮点了没反应」。
-    private static let toolbarZone: CGFloat = 300.0
-    weak var resizeChrome: WindowResizeChrome?
-    private var dragging = false
-    private var pendingUnzoom = false
-    private var initialMouseLocation = NSPoint.zero
-    private var initialWindowOrigin = NSPoint.zero
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
-        let localPoint = convert(point, from: superview)
-        if localPoint.x < Self.trafficLightZone { return nil }
-        if localPoint.x >= bounds.width - Self.toolbarZone { return nil }
-        return self
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let win = window else { return }
-        if event.clickCount >= 2 {
-            resizeChrome?.toggleZoomAnimated()
-            return
-        }
-        dragging = true
-        initialMouseLocation = NSEvent.mouseLocation
-        initialWindowOrigin = win.frame.origin
-        pendingUnzoom = resizeChrome?.isZoomed ?? false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard dragging, let win = window else { return }
-        let mouse = NSEvent.mouseLocation
-        if pendingUnzoom {
-            guard let restore = resizeChrome?.unzoomForTitleBarDrag(at: mouse, start: initialMouseLocation) else { return }
-            initialMouseLocation = mouse
-            initialWindowOrigin = restore.origin
-            pendingUnzoom = false
-            return
-        }
-        win.setFrameOrigin(NSPoint(
-            x: initialWindowOrigin.x + (mouse.x - initialMouseLocation.x),
-            y: initialWindowOrigin.y + (mouse.y - initialMouseLocation.y)
-        ))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        dragging = false
-        pendingUnzoom = false
-    }
-}
-
 final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMessageHandler {
+    private static let trafficLightZone: CGFloat = 78.0
+    /// 兜底宽度：页面尚未上报 `chromeHit` 前暂留右侧工具按钮区，避免缓存目录态按钮点不动。
+    private static let fallbackToolbarZone: CGFloat = 260.0
+    /// 页面上报的右侧交互区左边界（窗口内容坐标，pt）。nil → 使用兜底宽度。
+    private var interactiveFromLeft: CGFloat?
     private var panel: FolderSearchWindow?
     private var webView: WKWebView?
-    private var dragView: FolderSearchTitleBarDragView?
+    private var dragView: TitleBarDragView?
     private var resizeChrome: WindowResizeChrome?
     /// 全屏下关窗先退全屏（与主窗口同一套处理，见 FullscreenAwareCloser）
     private var fullscreenCloser: FullscreenAwareCloser?
@@ -140,8 +90,14 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
             object: nil
         )
 
-        let drag = FolderSearchTitleBarDragView()
+        let drag = TitleBarDragView()
         drag.translatesAutoresizingMaskIntoConstraints = false
+        drag.isDraggableAt = { [weak self] x, totalWidth in
+            guard let self = self else { return false }
+            if x < Self.trafficLightZone { return false }
+            let holeStart = self.interactiveFromLeft ?? (totalWidth - Self.fallbackToolbarZone)
+            return x < holeStart
+        }
         p.contentView?.addSubview(drag, positioned: .above, relativeTo: wv)
         if let cv = p.contentView {
             NSLayoutConstraint.activate([
@@ -287,6 +243,12 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
         case "reveal":
             if let p = body["path"] as? String {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)])
+            }
+        case "chromeHit":
+            if let left = body["left"] as? Double {
+                let raw = CGFloat(left)
+                let clamped = max(Self.trafficLightZone, raw)
+                interactiveFromLeft = clamped
             }
         default:
             break

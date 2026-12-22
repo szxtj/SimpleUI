@@ -28,8 +28,15 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
-import { startWatchdog } from './watchdog.js';
-import { subtitleService, SUBTITLE_MODELS_DIR, resolveLlamaRuntime } from './subtitle_service.js';
+import { subtitleService } from './subtitle_service.js';
+import {
+  indexTranslateRuntime,
+  SUBTITLE_MODELS_DIR,
+  INDEX_TRANSLATE_MODEL_FILE,
+  INDEX_TRANSLATE_PORT,
+  INDEX_TRANSLATE_SLOT,
+  resolveLlamaRuntime,
+} from './index_translate_runtime.js';
 import { TranslationEngine } from './subtitles/translation.js';
 import { ttfService } from './ttf_service.js';
 import { resolveWireModel, applyThinkingProtocol, stripThinkTags } from './model_protocol.js';
@@ -38,33 +45,6 @@ import { IdleUnloadController } from './idle_lifecycle.js';
 const HOME = os.homedir();
 const userConfigDir = path.join(HOME, 'Library', 'Application Support', 'SimpleUI');
 const CONFIG_FILE = path.join(userConfigDir, 'translate_config.json');
-
-// 快速模式专属的 llama-server（与字幕的 1249 并行、互不影响）
-const QUICK_PORT = 1248;
-const QUICK_PID_FILE = '/tmp/simpleui_translate_quick.pid';
-const QUICK_LOG_FILE = path.join(HOME, 'Library', 'Logs', 'simpleui-translate.log');
-const QUICK_MODEL_FILE = 'index_translate_2b_q4_k_m.gguf';
-
-function readQuickPid() {
-  try {
-    if (!fs.existsSync(QUICK_PID_FILE)) return null;
-    const raw = fs.readFileSync(QUICK_PID_FILE, 'utf-8').trim();
-    const pid = parseInt(raw, 10);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
-function isPidAlive(pid) {
-  if (!pid || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 // 单次请求的文本上限（按字符切块，保证不撑爆 4096 上下文）
 const QUICK_CHUNK_CHARS = 1200;
@@ -377,53 +357,36 @@ function formatUpstreamError(statusCode, rawBody) {
 class TranslateService {
   constructor() {
     this.config = loadStoredConfig();
-    this.proc = null;
-    this.startingPromise = null;
-    this.watchdog = null;
     this.inFlight = 0;
     this.idleController = new IdleUnloadController({
       name: 'Translate',
       getTimeoutMin: () => Number(this.config.quickIdleUnloadMin ?? 30),
-      isRunning: () => isPidAlive(this.proc?.pid || readQuickPid()),
+      isRunning: () => indexTranslateRuntime.hasLease('quick') && indexTranslateRuntime.isRunning(),
       getExternalInFlight: () => this.inFlight,
-      onIdle: () => this.stopQuickServer(),
+      onIdle: () => indexTranslateRuntime.release('quick'),
     });
-    // 与字幕服务同一个引擎实现（官方基准提示词 / temperature 0 / 关闭思考），
-    // 只是指向自己的 1248 端口。
-    this.engine = new TranslationEngine({ port: QUICK_PORT, timeoutMs: 60000, maxTokens: 128 });
-    // 当字幕服务卸载共享的 Index-Translate-2B 模型时，自动停止本服务 1248 进程
+    // 与字幕服务共用同一份双槽 Index-Translate-2B 运行时（固定槽位 1，避免长段翻译阻塞字幕）
+    this.engine = new TranslationEngine({
+      port: INDEX_TRANSLATE_PORT,
+      timeoutMs: 60000,
+      maxTokens: 128,
+      slotId: INDEX_TRANSLATE_SLOT.quick,
+    });
+    // 当字幕服务卸载共享的 Index-Translate-2B 模型时，强制停止共享运行时
     subtitleService.registerModelDeleteHook('translate', () => {
-      this.stopQuickServer();
+      this.idleController.cancel();
+      indexTranslateRuntime.forceStop();
     });
   }
 
   init() {
-    this.ensureWatchdog();
+    // 共享进程看门狗由 indexTranslateRuntime 统一托管
   }
 
-  ensureWatchdog() {
-    if (this.watchdog) return;
-    try {
-      this.watchdog = startWatchdog({ pidFile: QUICK_PID_FILE, binaryBasename: 'llama-server' });
-    } catch {
-      this.watchdog = null;
-    }
-  }
+  // ---- 快速模式租约 ----
 
-  // ---- 快速模式进程 ----
-
-  checkHealth(port = QUICK_PORT) {
-    return new Promise((resolve) => {
-      const req = http.get(`http://127.0.0.1:${port}/health`, { timeout: 1000 }, (res) => {
-        res.resume();
-        resolve(res.statusCode === 200);
-      });
-      req.on('error', () => resolve(false));
-      req.setTimeout(1000, () => {
-        req.destroy();
-        resolve(false);
-      });
-    });
+  checkHealth() {
+    return indexTranslateRuntime.checkHealth();
   }
 
   checkQuickReadiness() {
@@ -435,7 +398,7 @@ class TranslateService {
       modelName: model?.name || 'Index-Translate-2B Q4_K_M',
       sizeMb: model?.sizeMb || '0.0',
       sizeDesc: model?.sizeDesc || '—',
-      path: model?.path || path.join(SUBTITLE_MODELS_DIR, QUICK_MODEL_FILE),
+      path: model?.path || path.join(SUBTITLE_MODELS_DIR, INDEX_TRANSLATE_MODEL_FILE),
       runtimeReady: Boolean(runtime.ready),
       runtimePath: runtime.binPath || null,
     };
@@ -452,114 +415,17 @@ class TranslateService {
     if (!quick.runtimeReady) {
       throw new TranslateError('QUICK_RUNTIME_MISSING', '未找到内置 llama-server 运行时。');
     }
-    if (await this.checkHealth()) {
-      this.touch();
-      return true;
+    const ok = await indexTranslateRuntime.acquire('quick');
+    if (!ok) {
+      throw new TranslateError('QUICK_SERVER_FAILED', '翻译模型加载失败，请稍后重试。');
     }
-    if (this.startingPromise) return this.startingPromise;
-    this.startingPromise = this._spawnQuickServer().finally(() => {
-      this.startingPromise = null;
-    });
-    return this.startingPromise;
-  }
-
-  async _spawnQuickServer() {
-    const runtime = resolveLlamaRuntime();
-    const modelPath = path.join(SUBTITLE_MODELS_DIR, QUICK_MODEL_FILE);
-    const fallbackLibDir = path.join(userConfigDir, 'runtime', 'llama', 'lib');
-    const dyldPath = [runtime.libDir, fallbackLibDir, process.env.DYLD_LIBRARY_PATH]
-      .filter(Boolean)
-      .join(':');
-
-    const proc = spawn(
-      runtime.binPath,
-      [
-        '-m',
-        modelPath,
-        '--host',
-        '127.0.0.1',
-        '--port',
-        String(QUICK_PORT),
-        '-ngl',
-        '99',
-        '-fa',
-        'on',
-        '-np',
-        '1',
-        // 整段选区翻译比字幕单句长，4096 留足余量
-        '-c',
-        '4096',
-        '--cache-reuse',
-        '64',
-        '--jinja',
-        '--reasoning',
-        'off',
-      ],
-      {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          DYLD_LIBRARY_PATH: dyldPath,
-          DYLD_FALLBACK_LIBRARY_PATH: dyldPath,
-        },
-      }
-    );
-    this.proc = proc;
-
-    let logStream = null;
-    try {
-      fs.mkdirSync(path.dirname(QUICK_LOG_FILE), { recursive: true });
-      logStream = fs.createWriteStream(QUICK_LOG_FILE, { flags: 'w' });
-    } catch {}
-    const capture = (d) => {
-      try {
-        logStream?.write(d);
-      } catch {}
-    };
-    proc.stdout?.on('data', capture);
-    proc.stderr?.on('data', capture);
-    try {
-      if (proc.pid) fs.writeFileSync(QUICK_PID_FILE, String(proc.pid));
-    } catch {}
-
-    let exitedEarly = false;
-    proc.on('exit', () => {
-      exitedEarly = true;
-      if (this.proc === proc) {
-        this.proc = null;
-        try {
-          if (fs.existsSync(QUICK_PID_FILE)) fs.unlinkSync(QUICK_PID_FILE);
-        } catch {}
-      }
-    });
-
-    for (let i = 0; i < 160; i++) {
-      if (exitedEarly) break;
-      await new Promise((r) => setTimeout(r, 300));
-      if (await this.checkHealth()) {
-        this.touch();
-        return true;
-      }
-    }
-    try {
-      proc.kill('SIGKILL');
-    } catch {}
-    if (this.proc === proc) this.proc = null;
-    throw new TranslateError('QUICK_SERVER_FAILED', '翻译模型加载失败，请稍后重试。');
+    this.touch();
+    return true;
   }
 
   stopQuickServer() {
     this.idleController.cancel();
-    if (this.proc) {
-      try {
-        this.proc.kill('SIGKILL');
-      } catch {}
-      this.proc = null;
-    }
-    this.startingPromise = null;
-    try {
-      if (fs.existsSync(QUICK_PID_FILE)) fs.unlinkSync(QUICK_PID_FILE);
-    } catch {}
+    return indexTranslateRuntime.release('quick');
   }
 
   // ---- 状态 ----
@@ -621,8 +487,10 @@ class TranslateService {
       quick: {
         ...quick,
         serverReady: quickServerUp,
-        starting: Boolean(this.startingPromise),
-        port: QUICK_PORT,
+        starting: indexTranslateRuntime.isStarting(),
+        port: INDEX_TRANSLATE_PORT,
+        leased: indexTranslateRuntime.hasLease('quick'),
+        sharedWithSubtitles: indexTranslateRuntime.hasLease('subtitles'),
         // 直接引用字幕服务的下载进度对象：同一个下载器、同一份进度，天然同步
         downloadState: subtitleService.downloadState,
       },
@@ -869,7 +737,7 @@ class TranslateService {
       }
 
       if (pathname === '/api/translate/delete' && req.method === 'POST') {
-        this.stopQuickServer();
+        // 交由 subtitleService.deleteModel('translate') 先校验下载状态，真正删除时触发已注册钩子强停共享进程
         const result = await subtitleService.deleteModel('translate');
         sendJson(result.ok ? 200 : 409, result);
         return;
@@ -905,7 +773,11 @@ class TranslateService {
           return;
         }
         this.stopQuickServer();
-        sendJson(200, { ok: true, status: await this.getStatus() });
+        sendJson(200, {
+          ok: true,
+          sharedInUse: indexTranslateRuntime.hasLease('subtitles'),
+          status: await this.getStatus(),
+        });
         return;
       }
 

@@ -570,14 +570,27 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
             if let panel = self.window {
                 dragRawHeight = panel.frame.size.height
             }
-        } else if action == "moveWindow",
-                  let dx = dict["dx"] as? Double,
-                  let dy = dict["dy"] as? Double {
-            if let panel = self.window {
-                var origin = panel.frame.origin
-                origin.x += CGFloat(dx)
-                origin.y -= CGFloat(dy)
-                panel.setFrameOrigin(origin)
+        } else if action == "startDrag" {
+            // 与 Spotlight / 快捷翻译统一走原生 performDrag(with:)
+            guard let panel = self.window else { return }
+            if let current = NSApp.currentEvent, current.type == .leftMouseDown {
+                panel.performDrag(with: current)
+            } else if (NSEvent.pressedMouseButtons & 1) != 0 {
+                let screenLoc = NSEvent.mouseLocation
+                let winLoc = panel.convertPoint(fromScreen: screenLoc)
+                if let synthetic = NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: winLoc,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: panel.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: 1.0
+                ) {
+                    panel.performDrag(with: synthetic)
+                }
             }
         } else if action == "resizeStart" {
             if let panel = self.window {

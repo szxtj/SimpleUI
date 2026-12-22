@@ -61,8 +61,8 @@ Node.js proxy (127.0.0.1:31235)
         ├── Real-time bilingual subtitles
         │     ├── R2T2 Q8_0 streaming ASR (:1250 · Metal)
         │     ├── SaT-3L-sm CoreML segmentation (ANE / CPU)
-        │     └── Index-Translate-2B Q4_K_M (:1249 · Metal)
-        └── Quick Translate (separate native floating panel · :1248 on-device model / cloud DeepSeek)
+        │     └── Index-Translate-2B Q4_K_M (:1249 · shared slot 0 · Metal)
+        └── Quick Translate (separate native floating panel · :1249 shared slot 1 / cloud DeepSeek)
 ```
 
 | Service | Default port | Role |
@@ -73,8 +73,7 @@ Node.js proxy (127.0.0.1:31235)
 | Qwen3-TTS voice synthesis | `1237` | On-device speech synthesis for reading aloud (per-paragraph synthesis joined into one file; loads on every run) |
 | PaddleOCR-VL visual OCR | `1238` | `⌘⇧2` screen region capture to Markdown clipboard (on-demand, unloads on idle) |
 | R2T2 subtitle ASR | `1250` | Append-only streaming recognition with native punctuation (subtitle pipeline stage 1) |
-| Index-Translate subtitle translation | `1249` | Specialized NMT (subtitle pipeline stage 3, runs parallel to Quick Translate 1248) |
-| Quick Translate on-device engine | `1248` | `⌃Space` fast selection translation (llama-server standalone instance, 4096 context, unloads on idle) |
+| Index-Translate shared engine | `1249` | Single dual-slot process (`-np 2 -c 5120`) serving Live Subtitles (slot 0) and Quick Translate (slot 1); ref-counted leases save ~1.3 GB unified memory and unload once all leases release |
 | Folder search (EmbeddingGemma-2) | `—` (in proxy process) | Standalone window for local semantic / image-text retrieval; model downloaded manually, loads on open and unloads on close (3 min idle unload) |
 | Chat Model | `1243` / `1242` / `1244` / `1235` / cloud | Default Qwen3.5 9B; internal (Qwen3.5 9B / Maple 20B-A1B), external (Watershed Qwen4 35B-A3B / TurboFieldfare Gemma 4 26B-A4B), and cloud DeepSeek API; local engines start in `standby` without auto-loading or silent cross-engine fallback; Maple & Qwen3.5 9B support on-demand wake and idle auto-unload (default 30 min) |
 | Maple MLX runtime | `—` | Dedicated Python venv (~376 MB), bundled with the app |
@@ -209,7 +208,7 @@ How it works:
 
 - Global hotkey `⌃ Control + Space`; a native non-activating panel that does not steal focus from the current app.
 - Two modes: Quick and Detail; `Enter` to translate, `⌘C` to copy, bidirectional TTS.
-- **Quick Mode**: powered by on-device Index-Translate-2B (default port `1248`), running **independently in parallel with the live subtitle translation engine (port `1249`) without interference**; both share the same static GGUF model file on disk (shared via read-only `mmap` page cache without redundant disk usage), with dedicated context budgets (Quick Translate supports a 4096 context window and 1200-character automatic chunking) and idle auto-unload mechanisms.
+- **Quick Mode**: shares a single dual-slot **Index-Translate-2B runtime** with Live Subtitles (`server/index_translate_runtime.js`, port `1249`, `-np 2 -c 5120`; slot `0` pinned to Subtitles, slot `1` pinned to Quick Translate). Reference-counted leases provide zero-cold-start reuse and idle auto-unload (default 30 min) without duplicating Metal weight buffers or blocking live captions.
 - **Detail Mode**: automatically follows the active **Chat Model** (local engine or DeepSeek API), waking a `standby` local engine on demand, with dedicated translation prompts and sampling parameters built in.
 - In Detail mode the result read-aloud button is disabled by default: select text in the result box to enable it, and only the selected text is read. Quick mode still reads the whole result in one click. When the button is unavailable, it shows a bilingual hint and keeps the standard arrow cursor. A single click inside the result box clears the selection, and reopening the panel also resets it.
 - The result box supports basic Markdown: headings, lists, blockquotes, code blocks, horizontal rules, bold, italic, inline code, strikethrough, and links. GFM tables are rendered with aligned columns (bold header, left/center/right alignment, long cells wrapped without truncation, still selectable and copyable as plain text); deep heading levels are shown as plain text.
@@ -318,10 +317,11 @@ SimpleUI/
 ├── src/                  React frontend (chat, Markdown/KaTeX, Markdown editor, wiki, subtitles, OCR, unified Service Manager & `settings/theme.ts` palette)
 ├── server/               Node proxy and managed services
 │   ├── proxy.js          HTTP/SSE entry and multi-layer process watchdog (`:31235`)
-│   ├── translate_service.js Index-Translate-2B standalone on-device translation service (`:1248`)
+│   ├── index_translate_runtime.js Shared dual-slot Index-Translate-2B runtime (`:1249`, `-np 2 -c 5120`, ref-counted leases)
+│   ├── translate_service.js Quick Translate service (Quick uses `:1249` slot 1 / Detail follows Chat Model)
 │   ├── ocr_service.js    PaddleOCR-VL management service (`:1238`)
 │   ├── tts_service.js    Qwen3-TTS management service (`:1237`)
-│   ├── subtitle_service.js Subtitle pipeline service (ASR `:1250` / NMT `:1249`)
+│   ├── subtitle_service.js Subtitle pipeline service (ASR `:1250` / shared NMT `:1249` slot 0)
 │   ├── asr_service.js    Speech input service (`:1236` · dual engine: Qwen3-ASR / R2T2)
 │   ├── asr/              Qwen3-ASR Python wrapper (mlx-audio, reuses the tts/python runtime)
 │   ├── asr_model_download.js  Qwen3-ASR weight downloader (dual-source probe + resume)

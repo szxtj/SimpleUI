@@ -61,8 +61,8 @@ Node.js 代理（127.0.0.1:31235）
         ├── 实时双语字幕
         │     ├── R2T2 Q8_0 流式识别（:1250 · Metal）
         │     ├── SaT-3L-sm CoreML 断句（ANE / CPU）
-        │     └── Index-Translate-2B Q4_K_M（:1249 · Metal）
-        └── 快捷翻译（独立原生悬浮窗 · :1248 端侧小模型 / 云端 DeepSeek）
+        │     └── Index-Translate-2B Q4_K_M（:1249 · 共享双槽槽位 0 · Metal）
+        └── 快捷翻译（独立原生悬浮窗 · :1249 共享双槽槽位 1 / 云端 DeepSeek）
 ```
 
 | 服务 | 默认端口 | 职责 |
@@ -73,8 +73,7 @@ Node.js 代理（127.0.0.1:31235）
 | Qwen3-TTS 语音合成 | `1237` | 回复朗读时的端侧语音合成（逐段合成后拼接落盘，每次生成现场加载） |
 | PaddleOCR-VL 视觉识别 | `1238` | `⌘⇧2` 框选屏幕提取 Markdown 到剪贴板（纯按需，闲置超时自动卸载） |
 | R2T2 字幕识别 | `1250` | 追加式流式识别，原生标点（字幕流水线第 1 级） |
-| Index-Translate 字幕翻译 | `1249` | 专精神经机器翻译（字幕流水线第 3 级，与快速翻译 1248 并行独立运行） |
-| 快速翻译端侧引擎 | `1248` | `⌃Space` 快速划选翻译（llama-server 独立实例，4096 上下文，闲置超时自动卸载） |
+| Index-Translate 共享翻译引擎 | `1249` | 单进程双槽（`-np 2 -c 5120`）同时服务实时字幕（槽位 0）与快速翻译（槽位 1）；引用计数租约托管，省约 1.3 GB 统一内存，全部释放即卸载 |
 | 文件夹检索（EmbeddingGemma-2） | `—`（随代理进程） | 独立窗口的本地语义 / 图文检索；模型手动下载，开窗加载、关窗即卸载（默认 3 分钟闲置释放） |
 | 聊天模型（Chat Model） | `1243` / `1242` / `1244` / `1235` / 云端 | 默认 Qwen3.5 9B；内置（Qwen3.5 9B / Maple 20B-A1B）、外置（Watershed Qwen4 35B-A3B / TurboFieldfare Gemma 4 26B-A4B）与云端 DeepSeek API；启动均不自动加载本地模型（`standby`），无静默跨引擎回退；Maple 与 Qwen3.5 9B 支持按需唤醒与闲置自动释放（默认 30 分钟） |
 | Maple MLX 运行时 | `—` | 独立 Python venv（约 376 MB），随 App 分发 |
@@ -208,7 +207,7 @@ SimpleUI 的实时字幕完全在 Apple Silicon 本地运行：**音频不上传
 
 - 全局快捷键 `⌃ Control + Space`，原生非激活浮窗，不抢当前应用焦点。
 - 快速与详解两种模式，`Enter` 翻译、`⌘C` 复制、双向 TTS。
-- **快速模式**：端侧 Index-Translate-2B 翻译小模型（默认端口 `1248`），与实时字幕服务的翻译引擎（端口 `1249`）**独立并行运行、互不干扰**；两者共用同一份静态 GGUF 模型文件（通过只读 mmap 共享显存页缓存，不重复占盘），各自拥有独立的上下文预算（快速翻译支持 4096 上下文与 1200 字符长段自动分块）与闲置自动卸载机制。
+- **快速模式**：与实时字幕共用同一个 **Index-Translate-2B 双槽共享运行时**（`server/index_translate_runtime.js`，端口 `1249`，`-np 2 -c 5120`；字幕固定槽位 `0`、快速翻译固定槽位 `1`），通过引用计数租约实现零冷启动复用与闲置自动卸载（默认 30 分钟），同时避免双份 Metal 权重占用与长段落阻塞字幕。
 - **详解模式**：自动跟随当前激活的 **Chat Model**（本地引擎或 DeepSeek API），若目标本地模型处于 `standby` 会自动按需唤醒；翻译专用提示词与采样参数独立内置，不提供额外模型选择。
 - 详解模式的结果区默认不可朗读：先在结果中划选文字，朗读按钮才会启用，并且只朗读选中的内容；快速模式仍是一键朗读整段结果。按钮不可用时会显示中英文提示，鼠标保持普通箭头。单击结果框内会取消选中，关闭再打开也会清空选区。
 - 结果区支持基础 Markdown 排版：标题、列表、引用、代码块、分割线，以及粗体、斜体、行内代码、删除线和链接；GFM 表格按列宽对齐渲染（表头加粗、支持左/中/右对齐、超长单元格折行不截断，仍是可选中复制的纯文本），多级标题按普通文本显示。
@@ -317,10 +316,11 @@ SimpleUI/
 ├── src/                  React 前端（聊天、Markdown/KaTeX、Markdown 编辑器、知识库、字幕、OCR、统一服务管理面板与 `settings/theme.ts` 色系中心）
 ├── server/               Node 代理与受管服务
 │   ├── proxy.js          HTTP/SSE 入口与多层进程看门狗（:31235）
-│   ├── translate_service.js Index-Translate-2B 独立端侧快速翻译托管服务（:1248）
+│   ├── index_translate_runtime.js 共享 Index-Translate-2B 双槽运行时（:1249，-np 2 -c 5120，引用计数租约）
+│   ├── translate_service.js 快速翻译托管服务（快速模式复用 :1249 槽位 1 / 详解模式跟随 Chat Model）
 │   ├── ocr_service.js    PaddleOCR-VL 托管服务（:1238）
 │   ├── tts_service.js    Qwen3-TTS 托管服务（:1237）
-│   ├── subtitle_service.js 实时字幕流水线服务（ASR :1250 / 翻译 :1249）
+│   ├── subtitle_service.js 实时字幕流水线服务（ASR :1250 / 复用翻译 :1249 槽位 0）
 │   ├── asr_service.js    语音输入托管服务（:1236 · 双引擎：Qwen3-ASR / R2T2）
 │   ├── asr/              Qwen3-ASR 的 Python 包装服务（mlx-audio，复用 tts/python 运行时）
 │   ├── asr_model_download.js  Qwen3-ASR 权重下载器（双源测速 + 断点续传）
