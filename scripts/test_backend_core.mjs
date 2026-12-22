@@ -300,10 +300,15 @@ await test('settings modal fixes close button overlap, centralizes accents, and 
   assert.match(modalSrc, /APP_NAV_ITEMS/);
   assert.match(modalSrc, /SERVICE_NAV_ITEMS/);
 
+  const themeSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/theme.ts'), 'utf8');
+  for (const sym of ['SERVICE_ACCENTS', 'SETTINGS_TAB_ACCENTS']) {
+    assert.ok(themeSrc.includes(`export const ${sym}`), `theme.ts missing ${sym}`);
+  }
   const sharedSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/services/shared.tsx'), 'utf8');
-  for (const sym of ['SERVICE_ACCENTS', 'ServiceCard', 'ServiceCardHeader', 'ServiceAssetRow', 'ServicePrimaryButton', 'ServiceFooterBar', 'ServiceAdvancedDrawer']) {
+  for (const sym of ['ServiceCard', 'ServiceCardHeader', 'ServiceAssetRow', 'ServicePrimaryButton', 'ServiceFooterBar', 'ServiceAdvancedDrawer']) {
     assert.ok(sharedSrc.includes(`export const ${sym}`), `shared.tsx missing ${sym}`);
   }
+  assert.ok(sharedSrc.includes("from '../theme'"), 'shared.tsx should re-export from ../theme');
   assert.doesNotMatch(sharedSrc.slice(sharedSrc.indexOf('export const IdleTimeoutSelector')), /focus:border-violet-500/);
 
   const translateJs = fs.readFileSync(path.join(ROOT, 'server/translate_service.js'), 'utf8');

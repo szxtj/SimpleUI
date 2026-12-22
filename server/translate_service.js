@@ -579,8 +579,8 @@ class TranslateService {
         engine: 'deepseek',
         modelId: ds.modelId,
         port: null,
-        status: st?.deepseek?.status || (ds.apiKey ? 'running' : 'stopped'),
-        running: st?.deepseek?.status === 'running' || Boolean(ds.apiKey),
+        status: st?.deepseek?.status || 'stopped',
+        running: st?.deepseek?.status === 'running',
         apiKey: ds.apiKey,
         baseUrl: ds.baseUrl,
       };

@@ -32,7 +32,7 @@ SimpleUI 为 [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) 深度�
 ## 核心亮点
 
 - **本地优先**：模型推理、知识库、语音识别、语音合成、OCR 识图、字幕和翻译都在本机完成；无需自行安装或配置 Python 环境、向量数据库或云端 API。
-- **模型集成服务**：统一托管 **Chat Model**（TTF / Mference / Maple MLX / Qwen 3.5 9B / DeepSeek API 五源同级切换）、Qwen3-ASR / Confucius4-R2T2 双引擎语音输入、Qwen3-TTS 语音合成、PaddleOCR-VL 视觉文档识别、R2T2 流式字幕、Index-Translate 独立端侧快速翻译与 CoreML 断句模型；提供统一四态服务控制面板（就绪绿 / 待命天蓝 / 启动黄 / 离线红）、模型并发测速下载与断点续传、一键卸载模型权重、共享 `IdleUnloadController` 按需待命与闲置自动释放，以及存储空间概览与孤儿文件清理。
+- **模型集成服务**：统一托管 **Chat Model**（TTF / Mference / Maple MLX / Qwen 3.5 9B / DeepSeek API 五源同级切换）、Qwen3-ASR / Confucius4-R2T2 双引擎语音输入、Qwen3-TTS 语音合成、PaddleOCR-VL 视觉文档识别、R2T2 流式字幕、Index-Translate 独立端侧快速翻译与 CoreML 断句模型；提供统一四态服务控制面板（就绪绿 / 待命天蓝 / 启动黄 / 离线红）、独立集中管理且互不撞色的 10 页设置色系（`theme.ts`）、模型并发测速下载与断点续传、一键卸载模型权重、共享 `IdleUnloadController` 按需待命与闲置自动释放，以及存储空间概览与孤儿文件清理。
 - **视觉图文识别（OCR 提取 Markdown）**：快捷键 `⌘⇧2` 框选屏幕任意区域，由端侧多模态模型 PaddleOCR-VL 自动提取结构化 Markdown（段落、表格、LaTeX 公式、图表）存入剪贴板；纯按需运行，闲置超时自动释放显存。
 - **DeepSeek API 一等集成**：在统一的「聊天模型」服务中与本地引擎同级管理，自动检测连通性并点亮绿灯，支持与离线维基 RAG、快捷翻译详解模式直接协同，并针对官方缓存命中做上下文修剪。
 - **离线维基 RAG**：Kiwix ZIM + 多通道检索 + 原文直注；不摘要、不改写、不机械截断，答案带可点击引用；纯 `.zim` 文件选择，未选文件自动待命（`standby`）、选中即启、丢失标红，大小窗口均支持 DeepSeek 与本地模型共用知识库。
@@ -134,6 +134,7 @@ SimpleUI 使用本地 Kiwix ZIM 构建端到端离线知识库。核心原则是
 - **Maple MLX 与 Qwen 3.5 9B**：Maple preview 20B-A1B（权重约 5.31 GB）与 Qwen 3.5 9B（权重约 5.95 GB，含视觉塔，经 `mlx-vlm` 提供接口、默认不推理）均在设置面板内一键下载并支持一键卸载；运行时随 App 分发，不提供路径选择。
 - **DeepSeek 官方 API**：作为一等 Provider 独立管理 API Key、Base URL 与模型，确认连通后同样点亮绿灯，并针对官方缓存行为做上下文修剪；默认采样参数与各引擎官方推荐一致，最大生成长度恒为上下文的 50%。
 - Maple 的 Flash head 默认**关闭**：该开关需与权重配套，对当前发布的 2-bit 权重开启会导致输出异常（token 级抄写错误），宁慢勿错。
+- **快速翻译详解模式与统一设置主题**：`Detail Mode` 状态行直接复用全局四态指示灯并精准反映当前 Chat Model（含 DeepSeek API）的实际运行状态；全部 10 个设置页面的强调色集中配置于 `src/components/settings/theme.ts`（常规/存储 `slate`、Chat Model `blue`、知识库 `emerald`、语音输入 `violet`、语音合成 `rose`、实时字幕 `cyan`、快速翻译 `indigo`、视觉 OCR `purple`、文件夹检索 `amber`），下载进度条与就绪徽章自动跟随当前页主题色，仅四态语义灯与错误/成功提示保留全局语义色。
 - 状态栏菜单展示统一的四态指示灯（就绪绿 / 待命天蓝 / 启动黄 / 离线红），点击任意服务项直接跳转至对应的设置标签页。
 
 ### 全局语音输入
@@ -312,7 +313,7 @@ npm run dev
 
 ```text
 SimpleUI/
-├── src/                  React 前端（聊天、Markdown/KaTeX、Markdown 编辑器、知识库、字幕、OCR、统一服务管理面板）
+├── src/                  React 前端（聊天、Markdown/KaTeX、Markdown 编辑器、知识库、字幕、OCR、统一服务管理面板与 `settings/theme.ts` 色系中心）
 ├── server/               Node 代理与受管服务
 │   ├── proxy.js          HTTP/SSE 入口与多层进程看门狗（:31235）
 │   ├── translate_service.js Index-Translate-2B 独立端侧快速翻译托管服务（:1248）

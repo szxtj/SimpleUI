@@ -9,6 +9,7 @@ import {
 import { DownloadProgressBanner } from '../DownloadProgressBanner';
 import {
   SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServiceBanner,
@@ -20,7 +21,7 @@ import {
   type TranslateFn,
 } from './shared';
 
-const ACCENT = 'indigo' as const;
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-translate'];
 
 interface TranslateServiceCardProps {
   status: TranslateServiceStatus | null;
@@ -151,6 +152,7 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
     : 'offline';
 
   const detail = translateStatus?.detail ?? translateStatus?.base;
+  const detailState = detail ? deriveServiceState({ status: detail.status }) : 'offline';
   const detailModelLabel =
     detail?.engine === 'deepseek'
       ? `DeepSeek API · ${detail.modelId || 'deepseek-flash'}`
@@ -167,7 +169,6 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
       <ServiceCardHeader
         icon={<Languages className="w-4 h-4" />}
         title={t('translateServiceTitle')}
-        tag={t('translateEngineTag')}
         accent={ACCENT}
         state={cardState}
         stateText={formatServiceStateText(cardState, t, quick?.port)}
@@ -176,11 +177,7 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
             ? `${t('translateDetailDownloading')} (${(translateDl?.progressPercent ?? 0).toFixed(1)}%)`
             : quick?.starting
             ? t('translateDetailLoading')
-            : quick?.serverReady
-            ? t('translateDetailActive')
-            : isReady
-            ? t('translateDetailStandby')
-            : t('translateDetailMissing')
+            : undefined
         }
       />
 
@@ -194,15 +191,8 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
       {/* 复制文本快速翻译 */}
       <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-black/5 dark:border-white/5">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200">
-              {t('translatorClipboardQuickTitle')}
-            </span>
-            {!form.clipboardQuickTranslate && (
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-                {t('translatorClipboardQuickDefaultOff')}
-              </span>
-            )}
+          <div className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200">
+            {t('translatorClipboardQuickTitle')}
           </div>
           <div className="mt-0.5 text-[10px] text-zinc-500 dark:text-zinc-400 leading-snug">
             {t('translatorClipboardQuickTip')}
@@ -269,9 +259,8 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
           accent={ACCENT}
           title={`${t('translateDetailMode')} · ${detailModelLabel}`}
           subtitle={t('translateDetailFollowHint')}
-          ready={Boolean(detail?.running)}
-          readyLabel={t('translateBaseRunning')}
-          missingLabel={t('translateBaseStopped')}
+          state={detailState}
+          stateText={formatServiceStateText(detailState, t)}
         />
       </div>
 
@@ -293,14 +282,9 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
 
       {/* 基准语言 */}
       <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <label className="text-[11px] text-zinc-600 dark:text-zinc-400 font-medium">
-            {t('translatorBaseLang')}
-          </label>
-          <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-            {t('translatorBaseLangDefaultBadge')}
-          </span>
-        </div>
+        <label className="block text-[11px] text-zinc-600 dark:text-zinc-400 font-medium mb-1.5">
+          {t('translatorBaseLang')}
+        </label>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -342,7 +326,7 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
         loading={applying}
         onClick={handleApply}
       >
-        {applying ? t('translateApplying') : t('translateApplyBtn')}
+        {applying ? t('translateApplying') : t('saveSettings')}
       </ServicePrimaryButton>
 
       <ServiceFooterBar

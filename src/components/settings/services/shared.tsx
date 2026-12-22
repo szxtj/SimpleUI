@@ -7,109 +7,11 @@ import {
   type ServiceState,
 } from '../../../utils/serviceState';
 
+import { SERVICE_ACCENTS, type ServiceAccent } from '../theme';
+
+export { SERVICE_ACCENTS, SETTINGS_TAB_ACCENTS, type ServiceAccent } from '../theme';
+
 export type TranslateFn = (k: TranslationKeys) => string;
-
-/**
- * 统一的多彩服务主题色配置表 —— 所有设置卡片的图标、标签、开关、主按钮、
- * 焦点框与横幅配色集中在此处管理，不再分散硬编码到各组件中。
- */
-export type ServiceAccent = 'blue' | 'emerald' | 'violet' | 'sky' | 'cyan' | 'indigo';
-
-export const SERVICE_ACCENTS: Record<
-  ServiceAccent,
-  {
-    icon: string;
-    tag: string;
-    btn: string;
-    switchOn: string;
-    focus: string;
-    banner: string;
-    radioActive: string;
-    chipActive: string;
-    loadingBadge: string;
-    loadingDot: string;
-    pct: string;
-  }
-> = {
-  blue: {
-    icon: 'text-blue-600 dark:text-blue-400',
-    tag: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-    btn: 'bg-blue-600 hover:bg-blue-500 text-white',
-    switchOn: 'bg-blue-600',
-    focus: 'focus:border-blue-500',
-    banner: 'bg-blue-500/5 dark:bg-blue-500/10 border-blue-500/20',
-    radioActive: 'border-blue-500/50 bg-blue-500/5 dark:bg-blue-500/10',
-    chipActive: 'bg-blue-600 text-white border-blue-600',
-    loadingBadge: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
-    loadingDot: 'bg-blue-500 animate-pulse',
-    pct: 'text-blue-600 dark:text-blue-400',
-  },
-  emerald: {
-    icon: 'text-emerald-600 dark:text-emerald-400',
-    tag: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-    btn: 'bg-emerald-600 hover:bg-emerald-500 text-white',
-    switchOn: 'bg-emerald-600',
-    focus: 'focus:border-emerald-500',
-    banner: 'bg-emerald-500/5 dark:bg-emerald-500/10 border-emerald-500/20',
-    radioActive: 'border-emerald-500/50 bg-emerald-500/5 dark:bg-emerald-500/10',
-    chipActive: 'bg-emerald-600 text-white border-emerald-600',
-    loadingBadge: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-    loadingDot: 'bg-emerald-500 animate-pulse',
-    pct: 'text-emerald-600 dark:text-emerald-400',
-  },
-  violet: {
-    icon: 'text-violet-600 dark:text-violet-400',
-    tag: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
-    btn: 'bg-violet-600 hover:bg-violet-500 text-white',
-    switchOn: 'bg-violet-600',
-    focus: 'focus:border-violet-500',
-    banner: 'bg-violet-500/5 dark:bg-violet-500/10 border-violet-500/20',
-    radioActive: 'border-violet-500/50 bg-violet-500/5 dark:bg-violet-500/10',
-    chipActive: 'bg-violet-600 text-white border-violet-600',
-    loadingBadge: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
-    loadingDot: 'bg-violet-500 animate-pulse',
-    pct: 'text-violet-600 dark:text-violet-400',
-  },
-  sky: {
-    icon: 'text-sky-600 dark:text-sky-400',
-    tag: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-    btn: 'bg-sky-600 hover:bg-sky-500 text-white',
-    switchOn: 'bg-sky-600',
-    focus: 'focus:border-sky-500',
-    banner: 'bg-sky-500/5 dark:bg-sky-500/10 border-sky-500/20',
-    radioActive: 'border-sky-500/50 bg-sky-500/5 dark:bg-sky-500/10',
-    chipActive: 'bg-sky-600 text-white border-sky-600',
-    loadingBadge: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-    loadingDot: 'bg-sky-500 animate-pulse',
-    pct: 'text-sky-600 dark:text-sky-400',
-  },
-  cyan: {
-    icon: 'text-cyan-600 dark:text-cyan-400',
-    tag: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
-    btn: 'bg-cyan-600 hover:bg-cyan-500 text-white',
-    switchOn: 'bg-cyan-600',
-    focus: 'focus:border-cyan-500',
-    banner: 'bg-cyan-500/5 dark:bg-cyan-500/10 border-cyan-500/20',
-    radioActive: 'border-cyan-500/50 bg-cyan-500/5 dark:bg-cyan-500/10',
-    chipActive: 'bg-cyan-600 text-white border-cyan-600',
-    loadingBadge: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
-    loadingDot: 'bg-cyan-500 animate-pulse',
-    pct: 'text-cyan-600 dark:text-cyan-400',
-  },
-  indigo: {
-    icon: 'text-indigo-600 dark:text-indigo-400',
-    tag: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
-    btn: 'bg-indigo-600 hover:bg-indigo-500 text-white',
-    switchOn: 'bg-indigo-600',
-    focus: 'focus:border-indigo-500',
-    banner: 'bg-indigo-500/5 dark:bg-indigo-500/10 border-indigo-500/20',
-    radioActive: 'border-indigo-500/50 bg-indigo-500/5 dark:bg-indigo-500/10',
-    chipActive: 'bg-indigo-600 text-white border-indigo-600',
-    loadingBadge: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
-    loadingDot: 'bg-indigo-500 animate-pulse',
-    pct: 'text-indigo-600 dark:text-indigo-400',
-  },
-};
 
 /** 统一的设置卡片外框 */
 export const ServiceCard: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -118,16 +20,15 @@ export const ServiceCard: React.FC<{ children: React.ReactNode }> = ({ children 
   </div>
 );
 
-/** 统一的服务卡片头部（图标 + 标题 + 可选标签 + 右上角三态状态灯） */
+/** 统一的服务卡片头部（图标 + 标题 + 右上角四态状态灯） */
 export const ServiceCardHeader: React.FC<{
   icon: React.ReactNode;
   title: string;
-  tag?: string;
   accent: ServiceAccent;
   state: ServiceState;
   stateText: string;
   sublabel?: string;
-}> = ({ icon, title, tag, accent, state, stateText, sublabel }) => {
+}> = ({ icon, title, accent, state, stateText, sublabel }) => {
   const palette = SERVICE_ACCENTS[accent];
   return (
     <div className="flex items-start justify-between gap-3">
@@ -136,13 +37,6 @@ export const ServiceCardHeader: React.FC<{
         <span className="font-semibold text-xs text-[#1f2328] dark:text-[#f1f3f7] truncate">
           {title}
         </span>
-        {tag && (
-          <span
-            className={`text-[10px] px-1.5 py-0.5 rounded-md font-mono font-medium flex-shrink-0 ${palette.tag}`}
-          >
-            {tag}
-          </span>
-        )}
       </div>
       <div className="flex flex-col items-end gap-0.5 flex-shrink-0">
         <div className="flex items-center gap-1.5 text-[11px]">
@@ -185,14 +79,17 @@ export const ServiceBanner: React.FC<{
   </div>
 );
 
-/** 统一的运行环境 / 模型状态行（圆点 + 标题 + 副标题 + 就绪徽章 / 下载 / 卸载） */
+/** 统一的运行环境 / 模型状态行（支持四态 status 或二态 ready） */
 export const ServiceAssetRow: React.FC<{
   accent: ServiceAccent;
   title: string;
   subtitle?: string;
-  ready: boolean;
+  ready?: boolean;
+  /** 传入后按统一四态（online / standby / starting / offline）渲染圆点与状态文案 */
+  state?: ServiceState;
+  stateText?: string;
   loading?: boolean;
-  readyLabel: string;
+  readyLabel?: string;
   loadingLabel?: string;
   missingLabel?: string;
   downloadLabel?: string;
@@ -205,7 +102,9 @@ export const ServiceAssetRow: React.FC<{
   accent,
   title,
   subtitle,
-  ready,
+  ready = false,
+  state,
+  stateText,
   loading = false,
   readyLabel,
   loadingLabel,
@@ -218,14 +117,17 @@ export const ServiceAssetRow: React.FC<{
   t,
 }) => {
   const palette = SERVICE_ACCENTS[accent];
+  const dotCls = state
+    ? SERVICE_STATE_CARD_DOT_CLASS[state]
+    : ready
+    ? 'bg-emerald-500'
+    : loading
+    ? palette.loadingDot
+    : 'bg-red-500';
   return (
     <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-black/5 dark:border-white/5">
       <div className="flex items-center gap-2 min-w-0">
-        <span
-          className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-            ready ? 'bg-emerald-500' : loading ? palette.loadingDot : 'bg-red-500'
-          }`}
-        />
+        <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${dotCls}`} />
         <div className="min-w-0">
           <div className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200 truncate">
             {title}
@@ -238,9 +140,13 @@ export const ServiceAssetRow: React.FC<{
         </div>
       </div>
       <div className="flex items-center gap-1.5 flex-shrink-0">
-        {ready ? (
+        {state ? (
+          <span className={`text-[10px] ${SERVICE_STATE_CARD_TEXT_CLASS[state]}`}>
+            {stateText}
+          </span>
+        ) : ready ? (
           <>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-medium">
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium ${palette.badge}`}>
               <Check className="w-3 h-3" />
               <span>{readyLabel}</span>
             </span>
@@ -487,12 +393,13 @@ export const IdleTimeoutSelector: React.FC<{
 
 /** 只读的资源行（用于随包分发/共享的运行时） */
 export const SharedAssetRow: React.FC<{
+  accent?: ServiceAccent;
   title: string;
   subtitle: string;
   ready: boolean;
   readyText: string;
   missingText: string;
-}> = ({ title, subtitle, ready, readyText, missingText }) => (
+}> = ({ accent = 'blue', title, subtitle, ready, readyText, missingText }) => (
   <div className="rounded-xl border border-black/5 dark:border-white/5 bg-[#f6f8fa] dark:bg-[#18191c] px-3 py-2">
     <div className="flex items-start justify-between gap-2">
       <div className="min-w-0">
@@ -500,7 +407,7 @@ export const SharedAssetRow: React.FC<{
         <div className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">{subtitle}</div>
       </div>
       {ready ? (
-        <span className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-medium flex-shrink-0">
+        <span className={`flex items-center gap-1 text-[10px] font-medium flex-shrink-0 ${SERVICE_ACCENTS[accent].text}`}>
           <Check className="w-3 h-3" />
           {readyText}
         </span>
@@ -583,6 +490,7 @@ export const MapleAssetRow: React.FC<{
   startLabel: string;
   cancelLabel: string;
   busy: boolean;
+  accent?: ServiceAccent;
   onStart: () => void;
   onCancel: () => void;
   onUninstall?: () => Promise<void> | void;
@@ -601,11 +509,14 @@ export const MapleAssetRow: React.FC<{
   startLabel,
   cancelLabel,
   busy,
+  accent = 'blue',
   onStart,
   onCancel,
   onUninstall,
   t,
-}) => (
+}) => {
+  const palette = SERVICE_ACCENTS[accent];
+  return (
   <div className="rounded-xl border border-black/5 dark:border-white/5 bg-[#f6f8fa] dark:bg-[#18191c] px-3 py-2">
     <div className="flex items-start justify-between gap-2">
       <div className="min-w-0">
@@ -614,7 +525,7 @@ export const MapleAssetRow: React.FC<{
       </div>
       {ready && !active ? (
         <div className="flex items-center gap-1.5 flex-shrink-0">
-          <span className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+          <span className={`flex items-center gap-1 text-[10px] font-medium ${palette.text}`}>
             <Check className="w-3 h-3" />
             {readyText}
           </span>
@@ -636,7 +547,7 @@ export const MapleAssetRow: React.FC<{
           type="button"
           onClick={onStart}
           disabled={busy}
-          className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-medium transition-all active:scale-95 disabled:opacity-50 cursor-pointer flex-shrink-0"
+          className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium transition-all active:scale-95 disabled:opacity-50 cursor-pointer flex-shrink-0 ${palette.btn}`}
         >
           <Download className="w-3 h-3" />
           {startLabel}
@@ -648,13 +559,13 @@ export const MapleAssetRow: React.FC<{
       <div className="mt-1.5 space-y-1">
         <div className="flex items-center justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
           <span className="truncate">{progressText}</span>
-          <span className="font-mono text-blue-600 dark:text-blue-400 font-semibold flex-shrink-0 ml-2">
+          <span className={`font-mono font-semibold flex-shrink-0 ml-2 ${palette.pct}`}>
             {percent.toFixed(0)}%
           </span>
         </div>
         <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-200"
+            className={`h-full rounded-full ${palette.bar} transition-all duration-200`}
             style={{ width: `${Math.max(3, Math.min(100, percent))}%` }}
           />
         </div>
@@ -671,4 +582,5 @@ export const MapleAssetRow: React.FC<{
       <div className="mt-1 text-[10px] text-red-500 break-words line-clamp-2">{error}</div>
     )}
   </div>
-);
+  );
+};

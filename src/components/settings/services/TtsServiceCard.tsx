@@ -9,6 +9,7 @@ import {
 import { DownloadProgressBanner } from '../DownloadProgressBanner';
 import {
   SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServiceBanner,
@@ -19,7 +20,7 @@ import {
   type TranslateFn,
 } from './shared';
 
-const ACCENT = 'sky' as const;
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-tts'];
 const TTS_CARD_DEFAULTS = {
   voice: 'serena',
   temperature: 0.85,
@@ -152,7 +153,6 @@ export const TtsServiceCard: React.FC<TtsServiceCardProps> = ({
       <ServiceCardHeader
         icon={<Volume2 className="w-4 h-4" />}
         title={t('ttsServiceTitle')}
-        tag={t('ttsEngineTag')}
         accent={ACCENT}
         state={cardState}
         stateText={formatServiceStateText(cardState, t, ttsStatus?.port)}
@@ -161,11 +161,7 @@ export const TtsServiceCard: React.FC<TtsServiceCardProps> = ({
             ? `${t('ttsDetailDownloading')} (${ttsStatus.download.progressPercent.toFixed(1)}%)`
             : ttsStatus?.status === 'loading'
             ? t('ttsDetailLoading')
-            : ttsStatus?.running
-            ? t('ttsDetailActive')
-            : ttsStatus?.model?.ready
-            ? t('ttsDetailStandby')
-            : t('ttsDetailMissing')
+            : undefined
         }
       />
 
@@ -255,7 +251,7 @@ export const TtsServiceCard: React.FC<TtsServiceCardProps> = ({
         loading={applying}
         onClick={handleApply}
       >
-        {applying ? t('ttsApplying') : t('ttsApplyBtn')}
+        {applying ? t('ttsApplying') : t('saveSettings')}
       </ServicePrimaryButton>
 
       <ServiceFooterBar

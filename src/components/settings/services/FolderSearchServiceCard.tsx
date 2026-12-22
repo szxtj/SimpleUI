@@ -6,6 +6,8 @@ import {
   formatServiceStateText,
 } from '../../../utils/serviceState';
 import {
+  SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServiceBanner,
@@ -15,7 +17,7 @@ import {
   type TranslateFn,
 } from './shared';
 
-const ACCENT = 'sky' as const;
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-folder-search'];
 
 interface FolderSearchServiceCardProps {
   status: FolderSearchServiceStatus | null;
@@ -30,6 +32,7 @@ export const FolderSearchServiceCard: React.FC<FolderSearchServiceCardProps> = (
   onRefresh,
   t,
 }) => {
+  const palette = SERVICE_ACCENTS[ACCENT];
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -68,22 +71,21 @@ export const FolderSearchServiceCard: React.FC<FolderSearchServiceCardProps> = (
       <ServiceCardHeader
         icon={<FolderSearch className="w-4 h-4" />}
         title={t('folderSearchWindowTitle')}
-        tag="EmbeddingGemma-2 · int8"
         accent={ACCENT}
         state={cardState}
         stateText={formatServiceStateText(cardState, t)}
         sublabel={
           folderSearchStatus?.download?.active
             ? `${t('folderSearchModelDownloading')} (${folderSearchStatus.download.progressPercent.toFixed(0)}%)`
-            : folderSearchStatus?.running
-            ? t('statusReady')
-            : folderSearchStatus?.model?.ready
-            ? t('statusStandby')
-            : t('statusOffline')
+            : undefined
         }
       />
 
-      <ServiceBanner accent={ACCENT} title={t('folderSearchCardDesc')} />
+      <ServiceBanner
+        accent={ACCENT}
+        title={t('folderSearchBannerTitle')}
+        description={t('folderSearchCardDesc')}
+      />
 
       <div className="space-y-2">
         <ServiceAssetRow
@@ -122,7 +124,7 @@ export const FolderSearchServiceCard: React.FC<FolderSearchServiceCardProps> = (
       {folderSearchStatus?.download?.active && (
         <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all duration-200"
+            className={`h-full rounded-full ${palette.bar} transition-all duration-200`}
             style={{ width: `${Math.max(3, Math.min(100, folderSearchStatus.download.progressPercent || 0))}%` }}
           />
         </div>

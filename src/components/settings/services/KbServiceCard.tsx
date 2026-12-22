@@ -10,6 +10,7 @@ import {
 } from '../../../utils/serviceState';
 import {
   SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServiceSecondaryButton,
@@ -18,7 +19,7 @@ import {
   type TranslateFn,
 } from './shared';
 
-const ACCENT = 'emerald' as const;
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-kb'];
 const KB_DEFAULT_PORT = 31236;
 
 function splitFilePath(fullPath: string): { name: string; dir: string; fullPath: string } {
@@ -169,12 +170,12 @@ export const KbServiceCard: React.FC<KbServiceCardProps> = ({
     cardState === 'online'
       ? (wikiStatus?.articleCount || 0) > 0
         ? `${t('wikiDetailIndexed')} ${formatArticleCount(wikiStatus!.articleCount, activeLang)}`
-        : t('wikiDetailConnected')
+        : undefined
       : cardState === 'starting'
       ? t('wikiDetailStarting')
-      : cardState === 'standby'
-      ? t('wikiDetailStandby')
-      : t('wikiDetailFileMissing');
+      : cardState === 'offline'
+      ? t('wikiDetailFileMissing')
+      : undefined;
 
   const fileInfo = selectedPath ? splitFilePath(selectedPath) : null;
 
@@ -259,9 +260,9 @@ export const KbServiceCard: React.FC<KbServiceCardProps> = ({
               disabled={isApplying}
               icon={
                 isApplying ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+                  <Loader2 className={`w-3.5 h-3.5 animate-spin ${palette.icon}`} />
                 ) : (
-                  <FileText className="w-3.5 h-3.5 text-emerald-500" />
+                  <FileText className={`w-3.5 h-3.5 ${palette.icon}`} />
                 )
               }
             >

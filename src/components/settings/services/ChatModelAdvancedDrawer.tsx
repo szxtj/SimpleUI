@@ -2,7 +2,14 @@ import React from 'react';
 import { ChevronDown, FolderOpen } from 'lucide-react';
 import type { ActiveChatProvider } from '../../../services/api';
 import type { DeepSeekProviderConfig, MferenceProviderConfig } from '../../../types/chat';
-import { ServiceAdvancedDrawer, IdleTimeoutSelector, type TranslateFn } from './shared';
+import {
+  SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
+  ServiceAdvancedDrawer,
+  IdleTimeoutSelector,
+  type ServiceAccent,
+  type TranslateFn,
+} from './shared';
 
 interface ChatModelAdvancedDrawerProps {
   open: boolean;
@@ -33,11 +40,9 @@ interface ChatModelAdvancedDrawerProps {
   logLines: string[] | null;
   onToggleLogs: () => void;
   busy?: boolean;
+  accent?: ServiceAccent;
   t: TranslateFn;
 }
-
-const fieldCls =
-  'w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none';
 
 /**
  * 聊天模型底部单一默认折叠的「高级选项」抽屉：
@@ -69,8 +74,11 @@ export const ChatModelAdvancedDrawer: React.FC<ChatModelAdvancedDrawerProps> = (
   logLines,
   onToggleLogs,
   busy = false,
+  accent = SETTINGS_TAB_ACCENTS['svc-model'],
   t,
 }) => {
+  const palette = SERVICE_ACCENTS[accent];
+  const fieldCls = `w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] ${palette.focus} focus:outline-none`;
   const isDeepSeek = viewingProvider === 'deepseek';
   const hasDir = viewingProvider === 'ttf' || viewingProvider === 'mference';
 
@@ -197,7 +205,7 @@ export const ChatModelAdvancedDrawer: React.FC<ChatModelAdvancedDrawerProps> = (
                   value={idleUnloadMin ?? 30}
                   onChange={(val) => onIdleUnloadMinChange?.(val)}
                   disabled={busy}
-                  accent="blue"
+                  accent={accent}
                   t={t}
                 />
               )}
@@ -208,7 +216,7 @@ export const ChatModelAdvancedDrawer: React.FC<ChatModelAdvancedDrawerProps> = (
                     type="checkbox"
                     checked={Boolean(allowUnbackedContext)}
                     onChange={(e) => onAllowUnbackedContextChange?.(e.target.checked)}
-                    className="w-3.5 h-3.5 accent-blue-600 cursor-pointer"
+                    className={`w-3.5 h-3.5 ${palette.accentInput} cursor-pointer`}
                   />
                   <span className="text-[11px] text-zinc-600 dark:text-zinc-300">
                     {t('svcAllowUnbackedLabel')}

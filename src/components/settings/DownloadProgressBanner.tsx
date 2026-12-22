@@ -1,8 +1,9 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
 import type { TranslationKeys } from '../../i18n';
+import { SERVICE_ACCENTS, type ServiceAccent } from './theme';
 
-export type DownloadAccent = 'violet' | 'sky' | 'cyan' | 'indigo' | 'emerald';
+export type DownloadAccent = ServiceAccent;
 
 export interface DownloadProgressStateLike {
   active: boolean;
@@ -22,42 +23,6 @@ export interface DownloadProgressStateLike {
   error?: string | null;
   errorCode?: string | null;
 }
-
-const ACCENT_STYLES: Record<
-  DownloadAccent,
-  { box: string; title: string; pct: string; bar: string }
-> = {
-  violet: {
-    box: 'bg-violet-500/5 dark:bg-violet-500/10 border border-violet-500/20',
-    title: 'text-violet-700 dark:text-violet-300',
-    pct: 'text-violet-600 dark:text-violet-400',
-    bar: 'from-violet-500 to-emerald-500',
-  },
-  sky: {
-    box: 'bg-sky-500/5 dark:bg-sky-500/10 border border-sky-500/20',
-    title: 'text-sky-700 dark:text-sky-300',
-    pct: 'text-sky-600 dark:text-sky-400',
-    bar: 'from-sky-500 to-emerald-500',
-  },
-  cyan: {
-    box: 'bg-cyan-500/5 dark:bg-cyan-500/10 border border-cyan-500/20',
-    title: 'text-cyan-700 dark:text-cyan-300',
-    pct: 'text-cyan-600 dark:text-cyan-400',
-    bar: 'from-cyan-500 to-emerald-500',
-  },
-  indigo: {
-    box: 'bg-indigo-500/5 dark:bg-indigo-500/10 border border-indigo-500/20',
-    title: 'text-indigo-700 dark:text-indigo-300',
-    pct: 'text-indigo-600 dark:text-indigo-400',
-    bar: 'from-indigo-500 to-emerald-500',
-  },
-  emerald: {
-    box: 'bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/20',
-    title: 'text-emerald-700 dark:text-emerald-300',
-    pct: 'text-emerald-600 dark:text-emerald-400',
-    bar: 'from-emerald-500 to-teal-500',
-  },
-};
 
 /** 格式化下载源名称（双语国际化） */
 export function formatSourceName(
@@ -122,16 +87,16 @@ export const DownloadProgressBanner: React.FC<DownloadProgressBannerProps> = ({
 }) => {
   if (!state) return null;
   const isActive = active ?? state.active;
-  const styles = ACCENT_STYLES[accent];
+  const palette = SERVICE_ACCENTS[accent];
   const boxMargin = spacing === 'bottom' ? 'mb-3' : 'mt-3';
   const msgMargin = spacing === 'bottom' ? 'mb-2.5' : 'mt-2.5';
 
   if (isActive) {
     const pct = Math.max(0, Math.min(100, state.progressPercent || 0));
     return (
-      <div className={`${boxMargin} p-2.5 rounded-lg ${styles.box} space-y-2`}>
+      <div className={`${boxMargin} p-2.5 rounded-lg border ${palette.banner} space-y-2`}>
         <div className="flex items-center justify-between gap-2">
-          <div className={`flex items-center gap-1.5 min-w-0 text-[11px] font-medium ${styles.title}`}>
+          <div className={`flex items-center gap-1.5 min-w-0 text-[11px] font-medium ${palette.text}`}>
             <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
             <span className="truncate">
               {state.phase === 'probing'
@@ -160,7 +125,7 @@ export const DownloadProgressBanner: React.FC<DownloadProgressBannerProps> = ({
               </strong>{' '}
               ({state.selectedSource.latencyMs ?? 0}ms)
             </span>
-            <span className={`font-mono ${styles.pct} font-semibold`}>
+            <span className={`font-mono ${palette.pct} font-semibold`}>
               {pct.toFixed(1)}%
             </span>
           </div>
@@ -168,7 +133,7 @@ export const DownloadProgressBanner: React.FC<DownloadProgressBannerProps> = ({
 
         <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
           <div
-            className={`h-full rounded-full bg-gradient-to-r ${styles.bar} transition-all duration-200`}
+            className={`h-full rounded-full ${palette.bar} transition-all duration-200`}
             style={{ width: `${Math.max(3, pct)}%` }}
           />
         </div>

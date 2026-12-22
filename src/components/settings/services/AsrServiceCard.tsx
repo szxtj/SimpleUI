@@ -14,6 +14,7 @@ import {
 import { DownloadProgressBanner } from '../DownloadProgressBanner';
 import {
   SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServiceBanner,
@@ -24,7 +25,7 @@ import {
   type TranslateFn,
 } from './shared';
 
-const ACCENT = 'violet' as const;
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-asr'];
 
 const ASR_CARD_DEFAULTS = {
   idleUnloadMin: 30,
@@ -245,7 +246,6 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
       <ServiceCardHeader
         icon={<Mic className="w-4 h-4" />}
         title={t('asrServiceTitle')}
-        tag={asrStatus?.model?.shortName ?? t('asrEngineTag')}
         accent={ACCENT}
         state={cardState}
         stateText={formatServiceStateText(cardState, t, asrStatus?.port)}
@@ -254,11 +254,7 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
             ? `${t('asrDetailDownloading')} (${(asrDownload.progressPercent || 0).toFixed(1)}%)`
             : asrStatus?.status === 'loading'
             ? t('asrDetailLoading')
-            : asrStatus?.running
-            ? t('asrDetailActive')
-            : isAsrModelReady
-            ? t('asrDetailStandby')
-            : t('asrDetailMissing')
+            : undefined
         }
       />
 
@@ -276,7 +272,7 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
             {t('asrEngineSelectorLabel')}
           </span>
           {busy === 'engine' && (
-            <span className="inline-flex items-center gap-1 text-[10px] text-violet-600 dark:text-violet-400">
+            <span className={`inline-flex items-center gap-1 text-[10px] ${palette.text}`}>
               <Loader2 className="w-3 h-3 animate-spin" />
               <span>{t('asrEngineSwitchBusy')}</span>
             </span>
@@ -308,8 +304,8 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
                 onClick={() => handleEngineSwitch(opt.id)}
                 className={`text-left px-2.5 py-2 rounded-lg border transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer ${
                   selected
-                    ? 'border-violet-500/50 bg-violet-500/10'
-                    : 'border-black/5 dark:border-white/10 bg-white dark:bg-[#202127] hover:border-violet-500/30'
+                    ? palette.radioActive
+                    : `border-black/5 dark:border-white/10 bg-white dark:bg-[#202127] ${palette.borderHover}`
                 }`}
               >
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -321,7 +317,7 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
                   <span
                     className={`text-[11px] font-medium truncate ${
                       selected
-                        ? 'text-violet-700 dark:text-violet-300'
+                        ? palette.text
                         : 'text-zinc-700 dark:text-zinc-200'
                     }`}
                   >
@@ -384,7 +380,7 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
       <DownloadProgressBanner
         state={asrDownload}
         active={isAsrDownloading}
-        accent="violet"
+        accent={ACCENT}
         busy={busy !== null}
         onCancel={handleCancelDownload}
         t={t}
@@ -497,7 +493,7 @@ export const AsrServiceCard: React.FC<AsrServiceCardProps> = ({
                     <button
                       type="button"
                       onClick={() => requestVoicePermission(row.key)}
-                      className="px-2 py-0.5 rounded-md bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-medium transition-colors"
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors cursor-pointer ${palette.btn}`}
                     >
                       {t('asrPermGrant')}
                     </button>

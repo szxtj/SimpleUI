@@ -9,6 +9,7 @@ import {
 import { DownloadProgressBanner } from '../DownloadProgressBanner';
 import {
   SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServiceBanner,
@@ -19,7 +20,7 @@ import {
   type TranslateFn,
 } from './shared';
 
-const ACCENT = 'violet' as const;
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-ocr'];
 const OCR_CARD_DEFAULTS: {
   task: OcrConfig['task'];
   resolution: OcrConfig['resolution'];
@@ -136,7 +137,6 @@ export const OcrServiceCard: React.FC<OcrServiceCardProps> = ({
       <ServiceCardHeader
         icon={<ScanText className="w-4 h-4" />}
         title={t('ocrServiceTitle')}
-        tag={t('ocrEngineTag')}
         accent={ACCENT}
         state={cardState}
         stateText={formatServiceStateText(cardState, t, ocrStatus?.port)}
@@ -145,11 +145,7 @@ export const OcrServiceCard: React.FC<OcrServiceCardProps> = ({
             ? `${t('ocrDetailDownloading')} (${ocrStatus.download.progressPercent.toFixed(1)}%)`
             : ocrStatus?.status === 'loading'
             ? t('ocrDetailLoading')
-            : ocrStatus?.running
-            ? t('ocrDetailActive')
-            : ocrStatus?.model?.ready
-            ? t('ocrDetailStandby')
-            : t('ocrDetailMissing')
+            : undefined
         }
       />
 
@@ -157,6 +153,7 @@ export const OcrServiceCard: React.FC<OcrServiceCardProps> = ({
         accent={ACCENT}
         title={t('ocrServiceLifecycleTitle')}
         description={t('ocrServiceLifecycleHint')}
+        hotkey="⌘⇧2"
       />
 
       <div className="space-y-2">
@@ -258,7 +255,7 @@ export const OcrServiceCard: React.FC<OcrServiceCardProps> = ({
         loading={applying}
         onClick={handleApply}
       >
-        {applying ? t('ocrApplying') : t('ocrApplyBtn')}
+        {applying ? t('ocrApplying') : t('saveSettings')}
       </ServicePrimaryButton>
 
       <ServiceFooterBar

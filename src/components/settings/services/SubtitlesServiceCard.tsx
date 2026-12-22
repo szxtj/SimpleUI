@@ -9,6 +9,7 @@ import {
 import { DownloadProgressBanner } from '../DownloadProgressBanner';
 import {
   SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServiceBanner,
@@ -18,7 +19,7 @@ import {
   type TranslateFn,
 } from './shared';
 
-const ACCENT = 'cyan' as const;
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-subtitles'];
 
 interface SubtitlesServiceCardProps {
   status: SubtitleServiceStatus | null;
@@ -79,7 +80,6 @@ export const SubtitlesServiceCard: React.FC<SubtitlesServiceCardProps> = ({
       <ServiceCardHeader
         icon={<FileText className="w-4 h-4" />}
         title={t('subtitleServiceTitle')}
-        tag={t('subtitleEngineTag')}
         accent={ACCENT}
         state={subtitleCardState}
         stateText={formatServiceStateText(subtitleCardState, t, subtitlePort)}
@@ -88,13 +88,9 @@ export const SubtitlesServiceCard: React.FC<SubtitlesServiceCardProps> = ({
             ? `${t('subtitleDetailDownloading')} (${subtitleStatus.downloadState.progressPercent.toFixed(1)}%)`
             : subtitleStatus?.loading
             ? `${t('subtitleDetailLoading')} (${Math.min(3, (subtitleStatus.loadingStage || 0) + 1)}/3)`
-            : subtitleStatus?.running
-            ? t('subtitleDetailActive')
             : subtitleStatus?.paused
             ? t('subtitleDetailPaused')
-            : subtitleStatus?.allReady
-            ? t('subtitleDetailStandby')
-            : t('subtitleDetailMissing')
+            : undefined
         }
       />
 

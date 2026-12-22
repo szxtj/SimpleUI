@@ -13,7 +13,7 @@
   React 19 · TypeScript · Vite · Tailwind CSS · KaTeX · Pyodide · Swift / WebKit · Apple Silicon
 </p>
 
-SimpleUI is deeply tuned for [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) and ships three app-managed local engines (Mference, Maple MLX and Qwen 3.5 9B). It supports the [DeepSeek official API](https://api-docs.deepseek.com/) and connects to Ollama, vLLM, llama.cpp server, LM Studio, and other services through OpenAI-compatible APIs.
+SimpleUI is deeply tuned for [TurboFieldfare](https://github.com/drumih/turbo-fieldfare), ships three app-managed local engines (Mference, Maple MLX, and Qwen 3.5 9B), and manages the [DeepSeek official API](https://api-docs.deepseek.com/) on equal footing as a unified five-source Chat Model.
 
 ---
 
@@ -32,10 +32,10 @@ SimpleUI is deeply tuned for [TurboFieldfare](https://github.com/drumih/turbo-fi
 ## Highlights
 
 - **Local-first**: inference, knowledge retrieval, speech recognition, speech synthesis, OCR, subtitles, and translation all run on-device — no need to install or configure Python yourself, no vector database, and no cloud API.
-- **Model integration services**: unified management for four base-model engines (TTF / Mference / Maple MLX / Qwen 3.5 9B), dual-engine speech input (Qwen3-ASR / Confucius4-R2T2), Qwen3-TTS speech synthesis, PaddleOCR-VL visual OCR, R2T2 streaming captions, Index-Translate standalone on-device translation, and CoreML segmentation models; features a unified Service Manager with concurrent speed-tested downloads, resumable transfers, shared weights and runtimes (Maple and Qwen 3.5 9B share a single MLX runtime), and on-demand lifecycle control.
+- **Model integration services**: unified management for **Chat Model** (TTF / Mference / Maple MLX / Qwen 3.5 9B / DeepSeek API on equal footing), dual-engine speech input (Qwen3-ASR / Confucius4-R2T2), Qwen3-TTS speech synthesis, PaddleOCR-VL visual OCR, R2T2 streaming captions, Index-Translate standalone on-device translation, and CoreML segmentation models; unified 4-state status indicators (online green / standby sky-blue / starting amber / offline red), centralized collision-free per-page palette (`src/components/settings/theme.ts`), concurrent speed-tested resumable downloads, one-click model uninstall, shared `IdleUnloadController` standby & idle auto-unload, plus storage overview and orphan cleanup.
 - **Visual OCR (Screen Capture to Markdown)**: Global hotkey `⌘⇧2` captures any screen region and uses on-device PaddleOCR-VL to extract structured Markdown (paragraphs, headings, tables, LaTeX formulas) directly into the clipboard; runs strictly on demand and unloads on idle timeout to reclaim VRAM.
-- **DeepSeek API integration**: independent Base URL / API key / model / context / temperature / top_p / reasoning effort / stop strings / system prompt; requests go directly to the official endpoint, with cache-friendly context trimming.
-- **Offline Wiki RAG**: Kiwix ZIM + multi-channel retrieval + direct raw-text injection; no summarization, no rewriting, no mechanical truncation, with clickable citations.
+- **First-class DeepSeek API integration**: managed alongside local engines under the unified Chat Model service, lighting up green once connectivity is verified, cooperating directly with Offline Wiki RAG and Quick Translate Detail mode, with cache-friendly context trimming.
+- **Offline Wiki RAG**: Kiwix ZIM + multi-channel retrieval + direct raw-text injection; no summarization, no rewriting, no mechanical truncation, with clickable citations; pure `.zim` file picker (unselected → `standby`, valid → online, missing → offline); works with both DeepSeek and local models across main and Spotlight windows.
 - **Browser-style multi-tab side panel**: unified right-side drawer supporting offline wiki search, article reading, raw Markdown source inspection, and a native image viewer; supports concurrent tabs, draggable split-pane with a live size HUD, and Spotlight single-page layer passthrough.
 - **Virtualized turn window & Turn Rail**: measured virtual window rendering (native mounting for ≤20 turns, dynamic budget for long chats) eliminating scroll lag; sidebar Turn Rail with hover preview and one-click jump navigation.
 - **Real-time bilingual subtitles**: SOTA SaT sentence segmentation, R2T2 streaming ASR, and Index-Translate sentence translation; source text streams live while translations are appended per sentence.
@@ -53,9 +53,8 @@ React frontend / Swift native windows
         ▼
 Node.js proxy (127.0.0.1:31235)
         │
-        ├── Base model service (TTF :1235 / Mference :1241 / Maple MLX :1242 / Qwen 3.5 9B :1243 / OpenAI-compatible)
-        ├── DeepSeek official API (cloud)
-        ├── Offline Wiki RAG (Kiwix :31236 + local ZIM)
+        ├── Chat Model service (TTF :1235 / Mference :1241 / Maple MLX :1242 / Qwen 3.5 9B :1243 / DeepSeek API)
+        ├── Offline Wiki RAG (Kiwix :31236 + local .zim file)
         ├── Speech input (Qwen3-ASR-0.6B MLX / R2T2 audio.cpp · :1236 · on-demand)
         ├── Voice synthesis (Qwen3-TTS 1.7B · MLX :1237 · loads per run)
         ├── Visual OCR (PaddleOCR-VL 1.6 · MLX :1238 · on-demand)
@@ -76,11 +75,11 @@ Node.js proxy (127.0.0.1:31235)
 | R2T2 subtitle ASR | `1250` | Append-only streaming recognition with native punctuation (subtitle pipeline stage 1) |
 | Index-Translate subtitle translation | `1249` | Specialized NMT (subtitle pipeline stage 3, runs parallel to Quick Translate 1248) |
 | Quick Translate on-device engine | `1248` | `⌃Space` fast selection translation (llama-server standalone instance, 4096 context, unloads on idle) |
-| Folder search (EmbeddingGemma-2) | `—` (in proxy process) | Standalone window for local semantic / image-text retrieval; model downloaded manually, loads on open and unloads on close |
-| Base models | `1235` / `1241` / `1242` / `1243` | TTF / Mference / Maple MLX / Qwen 3.5 9B / other OpenAI-compatible services |
-| Maple MLX runtime | `—` | Dedicated Python venv (~363 MB), bundled with the app |
-| Qwen 3.5 9B runtime | `—` | Bundled TTS/OCR Python (mlx-vlm 0.7.9, ~821 MB), shared with Voice Synthesis / OCR; supports image input |
-| DeepSeek API | Cloud | Official API: chat, reasoning, and Quick Translate Detail mode |
+| Folder search (EmbeddingGemma-2) | `—` (in proxy process) | Standalone window for local semantic / image-text retrieval; model downloaded manually, loads on open and unloads on close (3 min idle unload) |
+| Chat Model | `1235` / `1241` / `1242` / `1243` / cloud | TTF / Mference / Maple MLX / Qwen 3.5 9B / DeepSeek API; local engines start in `standby` without auto-loading; Maple & Qwen 3.5 9B support on-demand wake and idle auto-unload (default 30 min) |
+| Maple MLX runtime | `—` | Dedicated Python venv (~376 MB), bundled with the app |
+| Qwen 3.5 9B runtime | `—` | Bundled TTS/OCR Python (mlx-vlm 0.7.9, ~804 MB), shared with Voice Synthesis / OCR; supports image input |
+| DeepSeek API | Cloud | Official API: chat, reasoning, Wiki RAG planning, and Quick Translate Detail mode |
 
 > Base-model repositories and weights are not distributed with this project; users provide them. Speech input, TTS, OCR, subtitle, and Quick Translate models can all be downloaded with one-click concurrent speed testing and resumable transfers under the in-app Service Manager. Identical resources are reused automatically instead of downloading twice: R2T2 and Index-Translate weights are shared between subtitles, speech input and Quick Translate, and Qwen 3.5 9B shares its runtime (mlx-vlm) with Voice Synthesis / OCR. The two speech-input engines still download independently.
 
@@ -94,20 +93,23 @@ SimpleUI builds an end-to-end offline knowledge base on a local Kiwix ZIM. The c
 
 ```text
 Query
-  → OpenCC normalization (Traditional/Simplified, HK/TW vocabulary)
-  → Primary model plans 1–2 article titles
-  → Multi-channel recall (exact probe / title suggest / disambiguation / full-text)
+  → Language-aware strategy from ZIM XML (OpenCC normalization for Chinese; original language preserved for English/others)
+  → Active Chat Model plans 0–2 article titles (with recent 2–3 turns for coreference; pure chat/code returns [] to skip lookup)
+  → Multi-channel recall (exact probe / case-insensitive suggest / disambiguation sense pick / full-text fallback)
   → Namespace filtering + canonical-path deduplication
   → Fetch article HTML, parse the DOM
   → Direct raw-text injection (infobox / lead / paragraphs / lists / tables / formulas)
-  → Answer generation + citation chips
+  → Answer generation + citation chips + raw injected RAG context viewer
 ```
 
-- Article titles are planned by the primary model; candidates are narrowed by reliability rather than dumping whole articles into context.
-- Long articles use section routing while keeping the full lead; body text is never mechanically truncated.
+- Article titles are planned by the active Chat Model via the shared protocol layer `server/model_protocol.js`; supports multi-turn coreference resolution and skips Kiwix lookup when `target_articles` is empty.
+- Long articles use section routing (`>3500` CJK chars / `>8000` Latin chars) while keeping the full lead; body text is never mechanically truncated.
+- Automatically reads `<language>` and `contentId` from Kiwix Catalog XML to adapt planning prompts, image URLs, and external links for both Chinese and English ZIMs.
 - Formulas are preserved as LaTeX; tables are preserved as pipe tables/structured data; images and captions are restored in the right-side multi-tab panel.
-- Built-in **browser-style multi-tab side panel**: supports concurrent tabs for offline search, article details, citation source text, and full-resolution images, with tab management, draggable split-pane, and double-click reset.
-- A local ZIM file is required; the Kiwix runtime is bundled and the ZIM path is configured under Service Manager → Knowledge Base.
+- **Unified article page & raw RAG view**: clicking citation chips and manual search open the exact same clean `WikiArticlePage`. The final RAG text actually injected into the model is stored in `message.ragContext` and can be inspected via the button beside the `Knowledge retrieval` summary (reusing `RawTextPage` in the side panel or Spotlight overlay).
+- `citations` stores only `{ title, url }`; `kiwix-serve` startup uses a singleflight lock and exponential backoff (`5s → 60s`).
+- A local `.zim` file is required; the Kiwix runtime is bundled. Select a `.zim` file directly under Settings → Knowledge Base (**no manual toggle or path input box**): unselected stays sky-blue `standby`, selecting a valid file starts `kiwix-serve` and shows the Knowledge Base toggle in both main and Spotlight composers, and a missing file turns red offline and hides the toggle.
+- **Both main and Spotlight windows support Offline Wiki RAG with DeepSeek and local models alike.**
 
 ### Why Chinese retrieval is accurate
 
@@ -121,19 +123,19 @@ Query
 
 ## Model Integration Services
 
-### Base Models and DeepSeek API
+### Chat Model
 
-- Deeply tuned for local **TurboFieldfare** (default port `1235`); **Mference** (default port `1241`), **Maple MLX** (default port `1242`) and **Qwen 3.5 9B** (default port `1243`) are also supported. The four engines are pairwise exclusive: switching releases the VRAM held by the previous one.
-- **Maple MLX uses the official [mlx-lm](https://github.com/deepgrove-ai/mlx-lm-deepgrove) runtime** to load Maple Preview 20B-A1B (`deepgrove/maple-preview-2bit-mlx`). Both the runtime dependencies (~311 MB) and the weights (5.31 GB) are one-click downloads in Service Manager; only the mlx-lm and Maple native-kernel wheels (~0.5 MB) are bundled, so no large files ship with the app. As with the voice / TTS / subtitle / translate / OCR services, **the runtime and weights paths are app-managed and fixed** (`Application Support/SimpleUI/{runtimes,models}/maple-*`); there is no path picker.
-- **The DeepSeek official API is a first-class provider**: configure Base URL, API key, model, context window, temperature, top_p, reasoning effort, stop strings, and system prompt independently. Requests go directly to `api.deepseek.com`, not through a local inference process.
-- DeepSeek mode trims context in batches to the 70% watermark to preserve prompt-cache hits and avoid repeated prefill.
-- Connects to Ollama, vLLM, llama.cpp server, LM Studio, and other services via OpenAI-compatible APIs.
-- The Service Manager provides start/stop, status, parameter tuning, logs, and model-directory browsing; switching local base engines releases VRAM mutually (the four engines are pairwise exclusive).
-- Local upstream projects and weights must be prepared by the user: [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) / [Mference](https://github.com/NeelM0906/Mference). Maple MLX downloads its runtime and weights from inside the app. DeepSeek only needs an API key in Settings.
-- **Sampling parameters for all four local engines (temperature / top-p / top-k / min-p / repetition penalty / presence penalty) live in Settings → Chat Model**; the Service Manager only handles process-level parameters. Max completion tokens are always 50% of the context window. Maple's defaults follow the official/community recommendations (temp 1.0, top-p 0.95, top-k 40, min-p 0.05, repetition penalty 1.15); Qwen 3.5 9B uses the official "instruct / non-thinking, general tasks" set (temp 0.7, top-p 0.8, top-k 20, min-p 0, presence 1.5, repetition 1.0).
-- **Qwen 3.5 9B is a non-reasoning-by-default general Q&A engine with image input**: weights are `mlx-community/Qwen3.5-9B-4bit` (~5.95 GB across 11 files, including the full vision tower), served through the bundled TTS/OCR Python **mlx-vlm** runtime (shared with Voice Synthesis / OCR, so the app bundle grows by zero bytes) behind an OpenAI-compatible API. Its **thinking toggle lives in the composer**, sent per message via `enable_thinking`: off answers directly, on reasons first.
-- Maple's Flash head defaults to **off**: the flag must match the shipped weights — enabling it on the released 2-bit weights causes token-level corruption in the output. Correctness over speed.
-- Note: DeepSeek mode automatically disables the knowledge-base entry; Offline Wiki RAG targets the local-model path.
+- **Unified five-source management**: "Settings → Chat Model" merges the former Chat Mode and Base Mode to manage **TurboFieldfare** (`:1235`), **Mference** (`:1241`), **Maple MLX** (`:1242`), **Qwen 3.5 9B** (`:1243`), and the **DeepSeek official API** (cloud) at the same level, dropping third-party custom providers. The four local engines are pairwise exclusive and release VRAM automatically when switching.
+- **Minimal consistent layout**: the main form exposes only Context Window, Temperature, and System Prompt; ports, directories, reasoning effort, Base URL, custom model ID, and logs live in a collapsed-by-default Advanced Options drawer. Clicking a tab only previews/edits; clicking confirm switches the active model.
+- **Standby on launch & idle auto-unload**: local engines never auto-load on launch and show `standby` (sky-blue dot) when assets are ready, waking transparently on the first message or Translate Detail request via `ensureRunning()` (`SingleflightRunner`). App-managed **Maple MLX** and **Qwen 3.5 9B** also auto-unload after idle timeout (default **30 minutes**, configurable in Advanced Options).
+- **Shared protocol layer & isolated context budgeting**:
+  - `server/model_protocol.js` unifies wire model resolution and thinking toggles across all five Chat Models (shared by chat and Translate Detail mode).
+  - `server/context_budget.js` provides per-provider EMA token calibration, vision-aware image token accounting, sliding-window pruning, RAG truncation, and single-turn overflow guards.
+- **Maple MLX & Qwen 3.5 9B**: Maple Preview 20B-A1B (~5.31 GB) and Qwen 3.5 9B (~5.95 GB, with vision tower via `mlx-vlm`) support one-click download and uninstall inside Settings; runtimes are bundled with no path picker.
+- **DeepSeek official API**: first-class provider with connectivity verification (green dot when online) and batch context trimming for prompt-cache hits. Max completion tokens are always 50% of the context window.
+- Maple's Flash head defaults to **off**: enabling it on the released 2-bit weights causes token-level corruption. Correctness over speed.
+- **Quick Translate Detail mode & centralized settings palette**: the Detail Mode row reflects the active Chat Model's real 4-state status (including DeepSeek API). All 10 settings pages share a single collision-free palette in `src/components/settings/theme.ts` (`slate` for General/Storage, `blue` Chat Model, `emerald` Knowledge Base, `violet` Speech Input, `rose` Voice Synthesis, `cyan` Live Subtitles, `indigo` Quick Translate, `purple` Visual OCR, `amber` Folder Search); progress bars and ready badges follow the page accent, keeping only semantic status dots and success/error text global.
+- The menu bar displays unified 4-state dots (online green / standby sky-blue / starting amber / offline red); clicking any service jumps straight to its settings tab.
 
 ### Global Voice Input
 
@@ -207,12 +209,11 @@ How it works:
 - Global hotkey `⌃ Control + Space`; a native non-activating panel that does not steal focus from the current app.
 - Two modes: Quick and Detail; `Enter` to translate, `⌘C` to copy, bidirectional TTS.
 - **Quick Mode**: powered by on-device Index-Translate-2B (default port `1248`), running **independently in parallel with the live subtitle translation engine (port `1249`) without interference**; both share the same static GGUF model file on disk (shared via read-only `mmap` page cache without redundant disk usage), with dedicated context budgets (Quick Translate supports a 4096 context window and 1200-character automatic chunking) and idle auto-unload mechanisms.
-- **Detail Mode**: powered by DeepSeek official API or base model services (currently active engine), using default application sampling parameters without extra configuration clutter.
+- **Detail Mode**: automatically follows the active **Chat Model** (local engine or DeepSeek API), waking a `standby` local engine on demand, with dedicated translation prompts and sampling parameters built in.
 - In Detail mode the result read-aloud button is disabled by default: select text in the result box to enable it, and only the selected text is read. Quick mode still reads the whole result in one click. When the button is unavailable, it shows a bilingual hint and keeps the standard arrow cursor. A single click inside the result box clears the selection, and reopening the panel also resets it.
 - The result box supports basic Markdown: headings, lists, blockquotes, code blocks, horizontal rules, bold, italic, inline code, strikethrough, and links. GFM tables are rendered with aligned columns (bold header, left/center/right alignment, long cells wrapped without truncation, still selectable and copyable as plain text); deep heading levels are shown as plain text.
 - The result box uses a native selectable text view with `⌘C`, `⌘A`, and context-menu copy, a subtle rounded container, and an accent selection border.
-- Configuration is consolidated under "Service Manager → Quick Translate": Settings now strictly preserves application and model settings, removing translation model, provider, or sampling clutter.
-- Dedicated DeepSeek configuration (API Key / Base URL / Model) is completely isolated from main Model Settings; native floating panels call the local gateway `/api/translate/v1` where the backend selects the appropriate engine based on mode.
+- Configuration lives under "Settings → Quick Translate": Quick mode (local `Index-Translate-2B`) and Detail mode (following the active Chat Model) appear side by side without tabs or a separate DeepSeek API key. Native floating panels call the local gateway `/api/translate/v1`.
 - If the service is unreachable, it retries the connection three times before showing a bilingual error. The old 3-second hard timeout is gone, so longer Detail results can complete normally.
 
 ### Folder Quick Search
@@ -268,8 +269,7 @@ Word-compatible formula/table serialization lives in `src/utils/selectionToMarkd
 
 - Node.js ≥ 18
 - macOS 15+ (for the native app build)
-- Optional: a local base-model service (TTF / Mference / Maple MLX / Qwen 3.5 9B / Ollama / vLLM / llama.cpp / LM Studio)
-- Optional: a DeepSeek API key (cloud chat/translation)
+- Optional: a local Chat Model service (TTF / Mference / Maple MLX / Qwen 3.5 9B) or DeepSeek API key
 - Optional: a local Kiwix ZIM file (offline wiki)
 
 ### One-command start
@@ -298,14 +298,15 @@ Builds the Swift native shell, frontend assets, and bundled runtimes, then insta
 
 ### Models and knowledge base
 
-- Base models: prepare TTF / Mference repositories and weights yourself; Maple MLX weights (~5.31 GB) and Qwen 3.5 9B weights (~5.95 GB, with the vision tower) are one-click downloads in Service Manager → Base Model Service. All runtimes ship with the app (Maple uses mlx-lm; Qwen 3.5 9B uses the mlx-vlm runtime shared with Voice Synthesis / OCR), so nothing extra to install. You can also connect another OpenAI-compatible service, or configure a DeepSeek API key in Settings.
+- Chat models: prepare TTF / Mference repositories and weights yourself; Maple MLX weights (~5.31 GB) and Qwen 3.5 9B weights (~5.95 GB, with the vision tower) support one-click download and uninstall in Settings → Chat Model. All runtimes ship with the app (Maple uses mlx-lm; Qwen 3.5 9B uses the mlx-vlm runtime shared with Voice Synthesis / OCR). You can also configure a DeepSeek API key in the same panel.
 - Speech input models: the default Qwen3-ASR-0.6B-8bit (~964 MB, MLX) downloads from "Service Manager → Speech Input"; switching to Confucius4-R2T2 Q8_0 (~2.31 GB) reuses the subtitle service's existing weights without duplicate downloads or storage.
 - Voice synthesis model: Download Qwen3-TTS 1.7B (~2.51 GB) via one-click speed-tested download under Service Manager → Voice Synthesis. The speech codec is byte-identical to the previous release, so integrity checks reuse it.
 - Visual OCR model: Download PaddleOCR-VL 1.6 (~1.02 GB) via one-click speed-tested download under Service Manager → Visual OCR.
 - Subtitle models: download in Service Manager → Live Subtitles; the set includes R2T2, SaT, Index-Translate, and the tokenizer.
 - Model downloads use a **stage → commit** flow: files are written to `<model dir>/.incoming/<model>/` first and moved into place in one go only after everything is present and verified. The target directory therefore never contains half-finished files, and two concurrent downloads can never corrupt each other. Cancel clears the staging area; a failure keeps it for resuming later (leftovers older than 7 days are cleaned on the next download). A `.ready-*` marker is written once committed, as proof that the set was verified complete.
-- Quick Translate model: download in "Service Manager → Quick Translate" or directly reuse the Index-Translate-2B Q4_K_M weights (~1.22 GB) from Live Subtitles.
-- Offline wiki: select a local ZIM file under Service Manager → Knowledge Base.
+- Quick Translate model: download in "Settings → Quick Translate" or directly reuse the Index-Translate-2B Q4_K_M weights (~1.22 GB) from Live Subtitles.
+- Model uninstall & storage cleanup: all user-downloaded models include a two-step inline uninstall button; "Settings → Storage & Media" provides unified storage accounting, stale staging cleanup, and orphan TTS audio GC.
+- Offline wiki: select a local `.zim` file under Settings → Knowledge Base (stays `standby` when empty, stops automatically when cleared or missing).
 
 ---
 
@@ -313,7 +314,7 @@ Builds the Swift native shell, frontend assets, and bundled runtimes, then insta
 
 ```text
 SimpleUI/
-├── src/                  React frontend (chat, Markdown/KaTeX, Markdown editor, wiki, subtitles, OCR, unified Service Manager)
+├── src/                  React frontend (chat, Markdown/KaTeX, Markdown editor, wiki, subtitles, OCR, unified Service Manager & `settings/theme.ts` palette)
 ├── server/               Node proxy and managed services
 │   ├── proxy.js          HTTP/SSE entry and multi-layer process watchdog (`:31235`)
 │   ├── translate_service.js Index-Translate-2B standalone on-device translation service (`:1248`)
@@ -323,9 +324,14 @@ SimpleUI/
 │   ├── asr_service.js    Speech input service (`:1236` · dual engine: Qwen3-ASR / R2T2)
 │   ├── asr/              Qwen3-ASR Python wrapper (mlx-audio, reuses the tts/python runtime)
 │   ├── asr_model_download.js  Qwen3-ASR weight downloader (dual-source probe + resume)
-│   ├── qwen_qa_server.sh  Qwen 3.5 9B engine launcher (mlx-lm `:1243`, reuses the Maple runtime)
+│   ├── idle_lifecycle.js Unified `IdleUnloadController` and `SingleflightRunner`
+│   ├── model_protocol.js Shared Chat Model wire-model and thinking protocol layer
+│   ├── context_budget.js Per-provider context budget, EMA calibration, and sliding-window/RAG truncation
+│   ├── storage_service.js Unified storage stats, staging measurement, and media/audio GC
+│   ├── qwen_qa_server.sh  Qwen 3.5 9B engine launcher (mlx-vlm `:1243`, reuses TTS/OCR runtime)
 │   ├── qwen_qa_download.js  Qwen 3.5 9B weight downloader (HF manifest + resume)
-│   ├── wiki_service.js   Kiwix offline encyclopedia service (`:31236`)
+│   ├── wiki_service.js   Kiwix offline wiki facade and HTTP API (`:31236`, session-scoped stages)
+│   ├── wiki/             Knowledge base core modules (`kiwix_process` / `dom_parser` / `planner` / `retrieval`)
 │   ├── ocr/              Python MLX-VLM OCR engine
 │   ├── tts/              Python MLX-Audio TTS engine
 │   └── subtitles/        Subtitle helper / segmentation / translation modules

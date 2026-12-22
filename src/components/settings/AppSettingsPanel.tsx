@@ -3,7 +3,7 @@ import { AppSettings } from '../../types/chat';
 import { DEFAULT_SETTINGS } from '../../services/storage';
 import { resolveLanguage, translations, Language, TranslationKeys } from '../../i18n';
 import { AppWindow, HardDrive, FolderOpen, Trash2, RefreshCw } from 'lucide-react';
-import { CardResetButton, ServiceCard, ServicePrimaryButton } from './services/shared';
+import { CardResetButton, ServiceCard, ServicePrimaryButton, SERVICE_ACCENTS, SETTINGS_TAB_ACCENTS } from './services/shared';
 import {
   getStorageOverview,
   openMediaDir,
@@ -187,6 +187,9 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
     });
   };
 
+  const generalAccent = SETTINGS_TAB_ACCENTS.general;
+  const generalPalette = SERVICE_ACCENTS[generalAccent];
+
   return (
     <div className="space-y-5 text-xs">
       {/* 1. 常规与外观 (General & Appearance) */}
@@ -194,7 +197,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
         <div className="space-y-4">
           <ServiceCard>
             <div className="flex items-center gap-2 mb-1">
-              <AppWindow className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <AppWindow className={`w-4 h-4 ${generalPalette.icon}`} />
               <span className="font-semibold text-xs text-[#1f2328] dark:text-[#f1f3f7]">
                 {t('tabGeneral')}
               </span>
@@ -208,7 +211,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
                 <select
                   value={theme || 'system'}
                   onChange={(e) => setTheme(e.target.value as 'system' | 'light' | 'dark')}
-                  className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none cursor-pointer"
+                  className={`w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-[#1f2328] dark:text-[#e2e5eb] ${generalPalette.focus} focus:outline-none cursor-pointer`}
                 >
                   <option value="system">{t('themeSystem')}</option>
                   <option value="light">{t('themeLight')}</option>
@@ -223,7 +226,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
                 <select
                   value={language || 'system'}
                   onChange={(e) => setLanguage(e.target.value as 'system' | 'zh' | 'en')}
-                  className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none cursor-pointer"
+                  className={`w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-[#1f2328] dark:text-[#e2e5eb] ${generalPalette.focus} focus:outline-none cursor-pointer`}
                 >
                   <option value="system">{t('langSystem')}</option>
                   <option value="zh">{t('langZh')}</option>
@@ -239,7 +242,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
               <select
                 value={spotlightResetMinutes ?? 15}
                 onChange={(e) => setSpotlightResetMinutes(Number(e.target.value))}
-                className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none cursor-pointer"
+                className={`w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-[#343740] rounded-xl px-3 py-2 text-[#1f2328] dark:text-[#e2e5eb] ${generalPalette.focus} focus:outline-none cursor-pointer`}
               >
                 <option value={5}>{t('spotlightReset5m')}</option>
                 <option value={15}>{t('spotlightReset15m')}</option>
@@ -252,7 +255,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
               </p>
             </div>
 
-            <ServicePrimaryButton accent="blue" onClick={handleSaveGeneral}>
+            <ServicePrimaryButton accent={generalAccent} onClick={handleSaveGeneral}>
               {t('saveSettings')}
             </ServicePrimaryButton>
             <CardResetButton onClick={handleAppCardReset} t={t} compact />

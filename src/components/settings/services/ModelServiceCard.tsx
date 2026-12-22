@@ -40,6 +40,8 @@ import {
   formatServiceStateText,
 } from '../../../utils/serviceState';
 import {
+  SERVICE_ACCENTS,
+  SETTINGS_TAB_ACCENTS,
   ServiceCard,
   ServiceCardHeader,
   ServicePrimaryButton,
@@ -49,6 +51,8 @@ import {
   type TranslateFn,
 } from './shared';
 import { ChatModelAdvancedDrawer } from './ChatModelAdvancedDrawer';
+
+const ACCENT = SETTINGS_TAB_ACCENTS['svc-model'];
 
 const SVC_DEFAULT_PROJECT_DIR = '~/turbo-fieldfare';
 const SVC_DEFAULT_MFERENCE_DIR = '~/Mference';
@@ -169,6 +173,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
 }) => {
   const activeProvider = normalizeProvider(settings.apiProvider);
   const [viewingProvider, setViewingProvider] = useState<ActiveChatProvider>(activeProvider);
+  const palette = SERVICE_ACCENTS[ACCENT];
 
   // 后端进程级字段（仅在高级抽屉与精准 diff 时使用）
   const [svcForm, setSvcForm] = useState<Partial<ModelServiceConfig>>({});
@@ -784,7 +789,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
       <ServiceCardHeader
         icon={<Server className="w-4 h-4" />}
         title={t('tabChatModel')}
-        accent="blue"
+        accent={ACCENT}
         state={cardState}
         stateText={formatServiceStateText(cardState, t, headerPort)}
       />
@@ -801,7 +806,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
               onClick={() => handleSelectTab(tab.id)}
               className={`px-2.5 py-2 rounded-lg text-left transition-all cursor-pointer flex flex-col gap-0.5 ${
                 selected
-                  ? 'bg-white dark:bg-[#2a2c34] shadow-sm ring-1 ring-blue-500/30'
+                  ? `bg-white dark:bg-[#2a2c34] shadow-sm ring-1 ${palette.ringActive}`
                   : 'hover:bg-white/60 dark:hover:bg-white/[0.04]'
               }`}
             >
@@ -815,7 +820,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                   <span
                     className={`text-[11px] truncate ${
                       selected
-                        ? 'font-semibold text-blue-600 dark:text-blue-400'
+                        ? `font-semibold ${palette.text}`
                         : 'font-medium text-zinc-700 dark:text-zinc-200'
                     }`}
                   >
@@ -823,7 +828,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                   </span>
                 </div>
                 {active && (
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium flex-shrink-0">
+                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium flex-shrink-0 ${palette.badge}`}>
                     {t('chatModelActiveBadge')}
                   </span>
                 )}
@@ -849,7 +854,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                   href="https://platform.deepseek.com"
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline"
+                  className={`text-[10px] ${palette.text} hover:underline`}
                 >
                   platform.deepseek.com ↗
                 </a>
@@ -861,7 +866,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                     value={deepseekConfig.apiKey || ''}
                     onChange={(e) => setDeepSeekConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
                     placeholder={t('deepseekApiKeyPlaceholder')}
-                    className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg pl-2.5 pr-9 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none font-mono"
+                    className={`w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg pl-2.5 pr-9 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] ${palette.focus} focus:outline-none font-mono`}
                   />
                   <button
                     type="button"
@@ -875,7 +880,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                   type="button"
                   disabled={dsChecking}
                   onClick={handleTestDeepSeek}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 active:scale-95 disabled:opacity-50 text-white text-xs font-medium transition-all cursor-pointer flex-shrink-0"
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg active:scale-95 disabled:opacity-50 text-xs font-medium transition-all cursor-pointer flex-shrink-0 ${palette.btn}`}
                 >
                   {dsChecking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlugZap className="w-3.5 h-3.5" />}
                   <span>{dsChecking ? t('deepseekChecking') : t('deepseekTestConn')}</span>
@@ -905,7 +910,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                       }}
                       className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
                         selected
-                          ? 'bg-white dark:bg-[#2a2c34] text-blue-600 dark:text-blue-400 shadow-xs'
+                          ? `bg-white dark:bg-[#2a2c34] ${palette.text} shadow-xs`
                           : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                       }`}
                     >
@@ -924,6 +929,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         ) : isMaple ? (
           <div className="space-y-2">
             <MapleAssetRow
+              accent={ACCENT}
               title={t('mapleRuntimeTitle')}
               subtitle={t('mapleRuntimeDesc')}
               ready={Boolean(mapleAssets?.runtime.ready)}
@@ -953,6 +959,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
               t={t}
             />
             <MapleAssetRow
+              accent={ACCENT}
               title={t('mapleModelTitle')}
               subtitle={t('mapleModelDesc')}
               ready={Boolean(mapleAssets?.model.ready)}
@@ -975,6 +982,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         ) : isQwenQa ? (
           <div className="space-y-2">
             <SharedAssetRow
+              accent={ACCENT}
               title={t('mapleRuntimeTitle')}
               subtitle={t('qwenQaSharedRuntime')}
               ready={Boolean(qwenQaAssets?.runtime.ready)}
@@ -982,6 +990,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
               missingText={t('qwenQaRuntimeMissing')}
             />
             <MapleAssetRow
+              accent={ACCENT}
               title={t('qwenQaModelTitle')}
               subtitle={t('qwenQaModelDesc')}
               ready={Boolean(qwenQaAssets?.model.ready)}
@@ -1010,7 +1019,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         ) : localChecksOk ? (
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex-shrink-0">
+              <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${palette.text} flex-shrink-0`}>
                 <Check className="w-3.5 h-3.5" />
                 <span>{t('chatModelReadyDir')}</span>
               </span>
@@ -1044,7 +1053,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                   else setSvcProjectDir(e.target.value);
                 }}
                 placeholder={isMference ? SVC_DEFAULT_MFERENCE_DIR : SVC_DEFAULT_PROJECT_DIR}
-                className="flex-1 bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] font-mono focus:outline-none focus:border-blue-500"
+                className={`flex-1 bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] font-mono focus:outline-none ${palette.focus}`}
               />
               <button
                 type="button"
@@ -1059,7 +1068,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
               <button
                 type="button"
                 onClick={() => openExternalUrl(viewingLocalStatus.projectUrl)}
-                className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                className={`inline-flex items-center gap-1 text-[11px] ${palette.text} hover:underline cursor-pointer`}
               >
                 <ExternalLink className="w-3 h-3" />
                 <span>{t('modelServiceOpenProjectPage')}</span>
@@ -1079,7 +1088,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
             <select
               value={currentChat.maxContext}
               onChange={(e) => updateCurrentChat({ maxContext: Number(e.target.value) })}
-              className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none cursor-pointer"
+              className={`w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] ${palette.focus} focus:outline-none cursor-pointer`}
             >
               {(CONTEXT_OPTIONS[viewingProvider].includes(currentChat.maxContext)
                 ? CONTEXT_OPTIONS[viewingProvider]
@@ -1097,7 +1106,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
               <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                 {t('temperatureLabel')}
               </label>
-              <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400">
+              <span className={`text-[11px] font-mono ${palette.text}`}>
                 {Number(currentChat.temperature ?? defaultTemp).toFixed(2)}
               </span>
             </div>
@@ -1108,7 +1117,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
               step={0.05}
               value={currentChat.temperature ?? defaultTemp}
               onChange={(e) => updateCurrentChat({ temperature: Number(e.target.value) })}
-              className="w-full accent-blue-600 cursor-pointer"
+              className={`w-full ${palette.accentInput} cursor-pointer`}
             />
             <div className="flex flex-wrap gap-1 mt-1">
               {[
@@ -1125,7 +1134,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                     onClick={() => updateCurrentChat({ temperature: preset.val })}
                     className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors cursor-pointer ${
                       Math.abs((currentChat.temperature ?? defaultTemp) - preset.val) < 0.001
-                        ? 'bg-blue-500/10 border-blue-500/40 text-blue-600 dark:text-blue-400 font-medium'
+                        ? `${palette.radioActive} ${palette.text} font-medium`
                         : 'bg-black/[0.03] dark:bg-white/[0.04] border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
                     }`}
                   >
@@ -1155,7 +1164,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                 ? t('systemPromptPlaceholderMference')
                 : t('systemPromptPlaceholderLocal')
             }
-            className="w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] focus:border-blue-500 focus:outline-none resize-none leading-relaxed"
+            className={`w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] ${palette.focus} focus:outline-none resize-none leading-relaxed`}
           />
         </div>
       </div>
@@ -1172,7 +1181,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
 
       {/* 5. 统一底部主操作按钮 + 恢复默认 */}
       <ServicePrimaryButton
-        accent="blue"
+        accent={ACCENT}
         loading={busy === 'confirm'}
         disabled={busy !== null}
         onClick={handleConfirm}
@@ -1188,6 +1197,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
 
       {/* 6. 单一默认折叠的「高级选项」抽屉 */}
       <ChatModelAdvancedDrawer
+        accent={ACCENT}
         open={advancedOpen}
         onToggleOpen={() => setAdvancedOpen((v) => !v)}
         viewingProvider={viewingProvider}
