@@ -41,7 +41,7 @@ const MODES: { id: EditorMode; labelKey: 'mdModeEdit' | 'mdModeSplit' | 'mdModeP
   { id: 'preview', labelKey: 'mdModePreview', Icon: Eye },
 ];
 
-const SAMPLE_DOC = [
+const SAMPLE_DOC_ZH = [
   '# Markdown 编辑器',
   '',
   '这份窗口的渲染能力与对话区**完全一致**，下面逐项验证。',
@@ -85,6 +85,52 @@ const SAMPLE_DOC = [
   'graph LR',
   '  A[编辑] --> B[预览]',
   '  B --> C[保存]',
+  '```',
+].join('\n');
+
+const SAMPLE_DOC_EN = [
+  '# Markdown Editor',
+  '',
+  'This window shares the **exact same** rendering engine as the chat pane.',
+  '',
+  '## Text & Lists',
+  '',
+  '- **Bold**, *italic*, ~~strikethrough~~, `inline code`',
+  '- Nested lists:',
+  '  1. First level',
+  '  2. Second level',
+  '',
+  '> Formulas inside blockquotes work too:',
+  '> $$E = mc^2$$',
+  '',
+  '## Tables',
+  '',
+  '| Feature | Status |',
+  '| --- | --- |',
+  '| Math | ✅ |',
+  '| Table toolbar | ✅ |',
+  '| Mermaid | ✅ |',
+  '',
+  '## Math Formulas',
+  '',
+  'Inline $a^2 + b^2 = c^2$, and block:',
+  '',
+  '$$',
+  '\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}',
+  '$$',
+  '',
+  '## Code Block',
+  '',
+  '```python',
+  'print("Python code blocks can run directly")',
+  '```',
+  '',
+  '## Mermaid',
+  '',
+  '```mermaid',
+  'graph LR',
+  '  A[Edit] --> B[Preview]',
+  '  B --> C[Save]',
   '```',
 ].join('\n');
 
@@ -385,7 +431,7 @@ export const MarkdownEditorWindow: React.FC = () => {
   };
 
   const loadSample = useCallback(() => {
-    setText(SAMPLE_DOC);
+    setText(lang === 'en' ? SAMPLE_DOC_EN : SAMPLE_DOC_ZH);
     setSavedText('');
     setFileName(null);
     setFilePath(null);

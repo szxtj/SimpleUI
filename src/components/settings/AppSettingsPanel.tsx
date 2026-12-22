@@ -486,7 +486,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
                       {t('storageStagingTitle')}
                     </div>
                     <div className="text-[10px] text-amber-600/80 dark:text-amber-400/80">
-                      {overview.staging.dirs} dir(s)
+                      {overview.staging.dirs} {t('storageDirsSuffix')}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">

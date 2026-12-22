@@ -23,7 +23,7 @@ class ProcessManager {
     /// 会误杀无关进程，而旧二进制本身已由 `pkill -x subtitle_stream_asr` 按名字覆盖。
     private let managedPidFiles: [String] = [
         "/tmp/turbo_fieldfare_server.pid",
-        "/tmp/mference_server.pid",
+        "/tmp/watershed_server.pid",
         "/tmp/maple_mlx_server.pid",
         "/tmp/qwen_qa_server.pid",
         "/tmp/simpleui_kiwix.pid",
@@ -128,7 +128,7 @@ class ProcessManager {
         pkill -f "tts_server.py" 2>/dev/null || true
         pkill -f "ocr_server.py" 2>/dev/null || true
         pkill -x "TurboFieldfareServer" 2>/dev/null || true
-        pkill -x "MferenceServer" 2>/dev/null || true
+        pkill -x "watershed-next-cli" 2>/dev/null || true
         # Maple uses -m mlx_lm.server, Qwen 3.5 9B uses -m mlx_vlm.server (and legacy mlx_lm server)
         pkill -f "mlx_(lm|vlm)[. ]server" 2>/dev/null || true
         pkill -f "embed_worker.js" 2>/dev/null || true

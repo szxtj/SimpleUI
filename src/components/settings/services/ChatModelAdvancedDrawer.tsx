@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChevronDown, FolderOpen } from 'lucide-react';
 import type { ActiveChatProvider } from '../../../services/api';
-import type { DeepSeekProviderConfig, MferenceProviderConfig } from '../../../types/chat';
+import type { DeepSeekProviderConfig, WatershedProviderConfig } from '../../../types/chat';
 import {
   SERVICE_ACCENTS,
   SETTINGS_TAB_ACCENTS,
@@ -26,8 +26,16 @@ interface ChatModelAdvancedDrawerProps {
   onAllowUnbackedContextChange?: (val: boolean) => void;
   idleUnloadMin?: number;
   onIdleUnloadMinChange?: (val: number) => void;
-  mferenceReasoningEffort?: MferenceProviderConfig['reasoningEffort'];
-  onMferenceReasoningEffortChange?: (val: MferenceProviderConfig['reasoningEffort']) => void;
+  watershedReasoningEffort?: WatershedProviderConfig['reasoningEffort'];
+  onWatershedReasoningEffortChange?: (val: WatershedProviderConfig['reasoningEffort']) => void;
+  watershedExpertPoolMB?: number;
+  onWatershedExpertPoolMBChange?: (val: number) => void;
+  watershedIoThreads?: number;
+  onWatershedIoThreadsChange?: (val: number) => void;
+  watershedKeepWarm?: boolean;
+  onWatershedKeepWarmChange?: (val: boolean) => void;
+  watershedKvHalf?: boolean;
+  onWatershedKvHalfChange?: (val: boolean) => void;
   // DeepSeek 兜底项
   deepseekBaseUrl?: string;
   onDeepSeekBaseUrlChange?: (val: string) => void;
@@ -62,8 +70,16 @@ export const ChatModelAdvancedDrawer: React.FC<ChatModelAdvancedDrawerProps> = (
   onAllowUnbackedContextChange,
   idleUnloadMin,
   onIdleUnloadMinChange,
-  mferenceReasoningEffort,
-  onMferenceReasoningEffortChange,
+  watershedReasoningEffort,
+  onWatershedReasoningEffortChange,
+  watershedExpertPoolMB,
+  onWatershedExpertPoolMBChange,
+  watershedIoThreads,
+  onWatershedIoThreadsChange,
+  watershedKeepWarm,
+  onWatershedKeepWarmChange,
+  watershedKvHalf,
+  onWatershedKvHalfChange,
   deepseekBaseUrl,
   onDeepSeekBaseUrlChange,
   deepseekCustomModelId,
@@ -80,7 +96,7 @@ export const ChatModelAdvancedDrawer: React.FC<ChatModelAdvancedDrawerProps> = (
   const palette = SERVICE_ACCENTS[accent];
   const fieldCls = `w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] ${palette.focus} focus:outline-none`;
   const isDeepSeek = viewingProvider === 'deepseek';
-  const hasDir = viewingProvider === 'ttf' || viewingProvider === 'mference';
+  const hasDir = viewingProvider === 'ttf' || viewingProvider === 'watershed';
 
   return (
     <ServiceAdvancedDrawer
@@ -178,27 +194,86 @@ export const ChatModelAdvancedDrawer: React.FC<ChatModelAdvancedDrawerProps> = (
                     className={`${fieldCls} font-mono`}
                   />
                 </div>
-                {viewingProvider === 'mference' && (
+                {viewingProvider === 'watershed' && (
                   <div>
                     <label className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
                       {t('reasoningEffortLabel')}
                     </label>
                     <select
-                      value={mferenceReasoningEffort ?? 'low'}
+                      value={watershedReasoningEffort ?? 'low'}
                       onChange={(e) =>
-                        onMferenceReasoningEffortChange?.(
-                          e.target.value as MferenceProviderConfig['reasoningEffort']
+                        onWatershedReasoningEffortChange?.(
+                          e.target.value as WatershedProviderConfig['reasoningEffort']
                         )
                       }
                       className={`${fieldCls} cursor-pointer`}
                     >
                       <option value="low">{t('reasoningEffortLow')}</option>
-                      <option value="medium">{t('reasoningEffortMed')}</option>
                       <option value="high">{t('reasoningEffortHigh')}</option>
+                      <option value="xhigh">{t('reasoningEffortXHigh')}</option>
                     </select>
                   </div>
                 )}
               </div>
+
+              {viewingProvider === 'watershed' && (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                        {t('watershedExpertPoolLabel')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={16384}
+                        step={512}
+                        value={watershedExpertPoolMB ?? 5120}
+                        onChange={(e) => onWatershedExpertPoolMBChange?.(Math.max(0, Number(e.target.value) || 0))}
+                        className={`${fieldCls} font-mono`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                        {t('watershedIoThreadsLabel')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={32}
+                        step={1}
+                        value={watershedIoThreads ?? 0}
+                        onChange={(e) => onWatershedIoThreadsChange?.(Math.max(0, Number(e.target.value) || 0))}
+                        className={`${fieldCls} font-mono`}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-4 pt-0.5">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={watershedKeepWarm !== false}
+                        onChange={(e) => onWatershedKeepWarmChange?.(e.target.checked)}
+                        className={`w-3.5 h-3.5 ${palette.accentInput} cursor-pointer`}
+                      />
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-300">
+                        {t('watershedKeepWarmLabel')}
+                      </span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={watershedKvHalf !== false}
+                        onChange={(e) => onWatershedKvHalfChange?.(e.target.checked)}
+                        className={`w-3.5 h-3.5 ${palette.accentInput} cursor-pointer`}
+                      />
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-300">
+                        {t('watershedKvHalfLabel')}
+                      </span>
+                    </label>
+                  </div>
+                </>
+              )}
 
               {(viewingProvider === 'maple' || viewingProvider === 'qwen-qa') && (
                 <IdleTimeoutSelector

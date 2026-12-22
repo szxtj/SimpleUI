@@ -21,14 +21,14 @@ import {
 import type {
   AppSettings,
   TtfProviderConfig,
-  MferenceProviderConfig,
+  WatershedProviderConfig,
   MapleProviderConfig,
   QwenQaProviderConfig,
   DeepSeekProviderConfig,
 } from '../../../types/chat';
 import {
   DEFAULT_TTF_CONFIG,
-  DEFAULT_MFERENCE_CONFIG,
+  DEFAULT_WATERSHED_CONFIG,
   DEFAULT_MAPLE_CONFIG,
   DEFAULT_QWEN_QA_CONFIG,
   DEFAULT_DEEPSEEK_CONFIG,
@@ -55,39 +55,39 @@ import { ChatModelAdvancedDrawer } from './ChatModelAdvancedDrawer';
 const ACCENT = SETTINGS_TAB_ACCENTS['svc-model'];
 
 const SVC_DEFAULT_PROJECT_DIR = '~/turbo-fieldfare';
-const SVC_DEFAULT_MFERENCE_DIR = '~/Mference';
+const SVC_DEFAULT_WATERSHED_DIR = '/Volumes/JustinSSD/watershed-next';
 const DEFAULT_PORTS: Record<Exclude<ActiveChatProvider, 'deepseek'>, number> = {
   ttf: 1235,
-  mference: 1241,
+  watershed: 1244,
   maple: 1242,
   'qwen-qa': 1243,
 };
 const DEFAULT_TEMPS: Record<ActiveChatProvider, number> = {
   ttf: DEFAULT_TTF_CONFIG.temperature,
-  mference: DEFAULT_MFERENCE_CONFIG.temperature,
+  watershed: DEFAULT_WATERSHED_CONFIG.temperature,
   maple: DEFAULT_MAPLE_CONFIG.temperature,
   'qwen-qa': DEFAULT_QWEN_QA_CONFIG.temperature,
   deepseek: DEFAULT_DEEPSEEK_CONFIG.temperature,
 };
 const CONTEXT_OPTIONS: Record<ActiveChatProvider, number[]> = {
   ttf: [8192, 16384, 32768, 65536, 131072, 262144],
-  mference: [8192, 16384, 32768, 65536, 128000, 262144],
+  watershed: [8192, 16384, 32768],
   maple: [8192, 16384, 32768, 65536, 128000],
   'qwen-qa': [8192, 16384, 32768, 65536],
   deepseek: [32768, 65536, 131072, 262144, 1000000],
 };
 const PROVIDER_TO_ENGINE: Record<Exclude<ActiveChatProvider, 'deepseek'>, ModelEngine> = {
   ttf: 'turbo-fieldfare',
-  mference: 'mference',
+  watershed: 'watershed',
   maple: 'maple-mlx',
   'qwen-qa': 'qwen-qa',
 };
 
 function normalizeProvider(raw?: string): ActiveChatProvider {
-  if (raw === 'mference' || raw === 'maple' || raw === 'qwen-qa' || raw === 'deepseek') {
+  if (raw === 'ttf' || raw === 'watershed' || raw === 'maple' || raw === 'qwen-qa' || raw === 'deepseek') {
     return raw;
   }
-  return 'ttf';
+  return 'qwen-qa';
 }
 
 function formatContextOption(v: number): string {
@@ -140,8 +140,8 @@ function isEngineReady(provider: Exclude<ActiveChatProvider, 'deepseek'>, status
     const c = status.ttf?.checks;
     return Boolean(c?.repo && c?.binary && c?.model);
   }
-  if (provider === 'mference') {
-    const c = status.mference?.checks;
+  if (provider === 'watershed') {
+    const c = status.watershed?.checks;
     return Boolean(c?.repo && c?.binary && c?.model);
   }
   if (provider === 'maple') {
@@ -178,7 +178,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   // 后端进程级字段（仅在高级抽屉与精准 diff 时使用）
   const [svcForm, setSvcForm] = useState<Partial<ModelServiceConfig>>({});
   const [svcProjectDir, setSvcProjectDir] = useState('');
-  const [svcMferenceProjectDir, setSvcMferenceProjectDir] = useState('');
+  const [svcWatershedProjectDir, setSvcWatershedProjectDir] = useState('');
   const loadedSvcConfigRef = useRef<Partial<ModelServiceConfig> | null>(null);
 
   // 5 套独立的对话偏好（UI 只暴露 maxContext / temperature / systemPrompt）
@@ -186,9 +186,9 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
     ...DEFAULT_TTF_CONFIG,
     ...(settings.ttfConfig || settings.localConfig || {}),
   }));
-  const [mferenceConfig, setMferenceConfig] = useState<MferenceProviderConfig>(() => ({
-    ...DEFAULT_MFERENCE_CONFIG,
-    ...(settings.mferenceConfig || {}),
+  const [watershedConfig, setWatershedConfig] = useState<WatershedProviderConfig>(() => ({
+    ...DEFAULT_WATERSHED_CONFIG,
+    ...(settings.watershedConfig || {}),
   }));
   const [mapleConfig, setMapleConfig] = useState<MapleProviderConfig>(() => ({
     ...DEFAULT_MAPLE_CONFIG,
@@ -225,7 +225,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
     apiKey: '',
     baseUrl: DEFAULT_DEEPSEEK_CONFIG.baseUrl,
   });
-  const viewingEngineRef = useRef<ModelEngine>('turbo-fieldfare');
+  const viewingEngineRef = useRef<ModelEngine>('qwen-qa');
   if (viewingProvider !== 'deepseek') {
     viewingEngineRef.current = PROVIDER_TO_ENGINE[viewingProvider];
   }
@@ -250,7 +250,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
     const initProvider = normalizeProvider(cur.apiProvider);
     setViewingProvider(initProvider);
     setTtfConfig({ ...DEFAULT_TTF_CONFIG, ...(cur.ttfConfig || cur.localConfig || {}) });
-    setMferenceConfig({ ...DEFAULT_MFERENCE_CONFIG, ...(cur.mferenceConfig || {}) });
+    setWatershedConfig({ ...DEFAULT_WATERSHED_CONFIG, ...(cur.watershedConfig || {}) });
     setMapleConfig({ ...DEFAULT_MAPLE_CONFIG, ...(cur.mapleConfig || {}) });
     setQwenQaConfig({ ...DEFAULT_QWEN_QA_CONFIG, ...(cur.qwenQaConfig || {}) });
     const nextDsKey = cur.deepseekConfig?.apiKey || cur.deepseekApiKey || '';
@@ -271,7 +271,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         setSvcForm(cfg);
         loadedSvcConfigRef.current = { ...cfg };
         setSvcProjectDir(cfg.projectDir || SVC_DEFAULT_PROJECT_DIR);
-        setSvcMferenceProjectDir(cfg.mferenceProjectDir || SVC_DEFAULT_MFERENCE_DIR);
+        setSvcWatershedProjectDir(cfg.watershedProjectDir || SVC_DEFAULT_WATERSHED_DIR);
       }
     });
   }, [isOpen]);
@@ -287,7 +287,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   useEffect(() => {
     if (!pickedDir?.path) return;
     const target = pickedDir.key || viewingEngineRef.current;
-    if (target === 'mference') setSvcMferenceProjectDir(pickedDir.path);
+    if (target === 'watershed') setSvcWatershedProjectDir(pickedDir.path);
     else if (target !== 'zim' && target !== 'wiki') setSvcProjectDir(pickedDir.path);
   }, [pickedDir]);
 
@@ -299,10 +299,10 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   );
 
   const isDeepSeek = viewingProvider === 'deepseek';
-  const isMference = viewingProvider === 'mference';
+  const isWatershed = viewingProvider === 'watershed';
   const isMaple = viewingProvider === 'maple';
   const isQwenQa = viewingProvider === 'qwen-qa';
-  const selectedEngine: ModelEngine = isDeepSeek ? 'turbo-fieldfare' : PROVIDER_TO_ENGINE[viewingProvider];
+  const selectedEngine: ModelEngine = isDeepSeek ? 'qwen-qa' : PROVIDER_TO_ENGINE[viewingProvider];
 
   const mapleAssets = svcStatus?.maple?.assets as MapleAssets | undefined;
   const qwenQaAssets = svcStatus?.qwenQa?.assets as QwenQaAssets | undefined;
@@ -311,8 +311,8 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   const viewingLocalStatus =
     isDeepSeek || !svcStatus
       ? null
-      : isMference
-      ? svcStatus.mference
+      : isWatershed
+      ? svcStatus.watershed ?? null
       : isMaple
       ? svcStatus.maple ?? null
       : isQwenQa
@@ -322,8 +322,8 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   // 当前查看模型的 3 个核心对话偏好读写
   const currentChat = isDeepSeek
     ? deepseekConfig
-    : isMference
-    ? mferenceConfig
+    : isWatershed
+    ? watershedConfig
     : isMaple
     ? mapleConfig
     : isQwenQa
@@ -336,7 +336,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         ? { ...patch, maxTokens: Math.floor(patch.maxContext / 2) }
         : patch;
     if (isDeepSeek) setDeepSeekConfig((prev) => ({ ...prev, ...withLinkedTokens }));
-    else if (isMference) setMferenceConfig((prev) => ({ ...prev, ...withLinkedTokens }));
+    else if (isWatershed) setWatershedConfig((prev) => ({ ...prev, ...withLinkedTokens }));
     else if (isMaple) setMapleConfig((prev) => ({ ...prev, ...withLinkedTokens }));
     else if (isQwenQa) setQwenQaConfig((prev) => ({ ...prev, ...withLinkedTokens }));
     else setTtfConfig((prev) => ({ ...prev, ...withLinkedTokens }));
@@ -348,8 +348,8 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
     ? svcForm.maplePort ?? mapleConfig.apiPort ?? DEFAULT_PORTS.maple
     : isQwenQa
     ? svcForm.qwenQaPort ?? qwenQaConfig.apiPort ?? DEFAULT_PORTS['qwen-qa']
-    : isMference
-    ? svcForm.mferencePort ?? mferenceConfig.apiPort ?? DEFAULT_PORTS.mference
+    : isWatershed
+    ? svcForm.watershedPort ?? watershedConfig.apiPort ?? DEFAULT_PORTS.watershed
     : svcForm.port ?? ttfConfig.apiPort ?? DEFAULT_PORTS.ttf;
 
   const setCurrentPort = (val: number) => {
@@ -361,10 +361,10 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
       const p = val || DEFAULT_PORTS['qwen-qa'];
       setSvcForm((prev) => ({ ...prev, qwenQaPort: p }));
       setQwenQaConfig((prev) => ({ ...prev, apiPort: p }));
-    } else if (isMference) {
-      const p = val || DEFAULT_PORTS.mference;
-      setSvcForm((prev) => ({ ...prev, mferencePort: p }));
-      setMferenceConfig((prev) => ({ ...prev, apiPort: p }));
+    } else if (isWatershed) {
+      const p = val || DEFAULT_PORTS.watershed;
+      setSvcForm((prev) => ({ ...prev, watershedPort: p }));
+      setWatershedConfig((prev) => ({ ...prev, apiPort: p }));
     } else {
       const p = val || DEFAULT_PORTS.ttf;
       setSvcForm((prev) => ({ ...prev, port: p }));
@@ -393,7 +393,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   };
 
   const handleBrowseDirectory = () => {
-    const current = isMference ? svcMferenceProjectDir : svcProjectDir;
+    const current = isWatershed ? svcWatershedProjectDir : svcProjectDir;
     const bridge = (
       window as unknown as {
         webkit?: { messageHandlers?: { chooseDirectory?: { postMessage: (m: unknown) => void } } };
@@ -430,12 +430,12 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
     setMsg(null);
     try {
       const ttfPort = Number(svcForm.port ?? ttfConfig.apiPort) || DEFAULT_PORTS.ttf;
-      const mferencePort = Number(svcForm.mferencePort ?? mferenceConfig.apiPort) || DEFAULT_PORTS.mference;
+      const watershedPort = Number(svcForm.watershedPort ?? watershedConfig.apiPort) || DEFAULT_PORTS.watershed;
       const maplePort = Number(svcForm.maplePort ?? mapleConfig.apiPort) || DEFAULT_PORTS.maple;
       const qwenQaPort = Number(svcForm.qwenQaPort ?? qwenQaConfig.apiPort) || DEFAULT_PORTS['qwen-qa'];
 
       const finalTtf: TtfProviderConfig = { ...ttfConfig, apiPort: ttfPort, apiBaseUrl: '' };
-      const finalMference: MferenceProviderConfig = { ...mferenceConfig, apiPort: mferencePort, apiBaseUrl: '' };
+      const finalWatershed: WatershedProviderConfig = { ...watershedConfig, apiPort: watershedPort, apiBaseUrl: '' };
       const finalMaple: MapleProviderConfig = { ...mapleConfig, apiPort: maplePort, apiBaseUrl: '' };
       const finalQwenQa: QwenQaProviderConfig = { ...qwenQaConfig, apiPort: qwenQaPort, apiBaseUrl: '' };
 
@@ -470,22 +470,22 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
           stopStrings: finalTtf.stopStrings,
           systemPrompt: finalTtf.systemPrompt,
         },
-        mference: {
-          apiPort: finalMference.apiPort,
+        watershed: {
+          apiPort: finalWatershed.apiPort,
           apiBaseUrl: '',
-          modelId: finalMference.modelId,
-          maxContext: finalMference.maxContext,
-          maxTokens: finalMference.maxTokens,
-          temperature: finalMference.temperature,
-          topP: finalMference.topP,
-          topK: finalMference.topK,
-          minP: finalMference.minP,
-          presencePenalty: finalMference.presencePenalty,
-          repetitionPenalty: finalMference.repetitionPenalty,
-          reasoningEffort: finalMference.reasoningEffort || 'low',
-          seed: finalMference.seed,
-          stopStrings: finalMference.stopStrings || [],
-          systemPrompt: finalMference.systemPrompt,
+          modelId: finalWatershed.modelId,
+          maxContext: finalWatershed.maxContext,
+          maxTokens: finalWatershed.maxTokens,
+          temperature: finalWatershed.temperature,
+          topP: finalWatershed.topP,
+          topK: finalWatershed.topK,
+          minP: finalWatershed.minP,
+          presencePenalty: finalWatershed.presencePenalty,
+          repetitionPenalty: finalWatershed.repetitionPenalty,
+          reasoningEffort: finalWatershed.reasoningEffort || 'low',
+          seed: finalWatershed.seed,
+          stopStrings: finalWatershed.stopStrings || [],
+          systemPrompt: finalWatershed.systemPrompt,
         },
         maple: {
           apiPort: finalMaple.apiPort,
@@ -542,7 +542,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         ...settings,
         apiProvider: viewingProvider,
         ttfConfig: finalTtf,
-        mferenceConfig: finalMference,
+        watershedConfig: finalWatershed,
         mapleConfig: finalMaple,
         qwenQaConfig: finalQwenQa,
         deepseekConfig: finalDs,
@@ -557,13 +557,17 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
 
       // 2. 构建当前查看本地引擎对应的后端补丁
       const buildLocalPatch = (engine: ModelEngine): Partial<ModelServiceConfig> => {
-        if (engine === 'mference') {
-          const dir = svcMferenceProjectDir.trim();
+        if (engine === 'watershed') {
+          const dir = svcWatershedProjectDir.trim();
           return {
             engine,
-            mferencePort,
-            mferenceMaxContext: finalMference.maxContext,
-            ...(dir ? { mferenceProjectDir: dir } : {}),
+            watershedPort,
+            watershedMaxContext: finalWatershed.maxContext,
+            watershedExpertPoolMB: Math.max(0, Number(svcForm.watershedExpertPoolMB ?? 5120)),
+            watershedIoThreads: Math.max(0, Number(svcForm.watershedIoThreads ?? 0)),
+            watershedKeepWarm: svcForm.watershedKeepWarm !== false,
+            watershedKvHalf: svcForm.watershedKvHalf !== false,
+            ...(dir ? { watershedProjectDir: dir } : {}),
           };
         }
         if (engine === 'maple-mlx') {
@@ -658,12 +662,16 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
               Boolean(prev.allowUnbackedContext) !== Boolean(patch.allowUnbackedContext) ||
               (patch.projectDir !== undefined &&
                 (prev.projectDir || SVC_DEFAULT_PROJECT_DIR) !== patch.projectDir);
-          } else if (engine === 'mference') {
+          } else if (engine === 'watershed') {
             processChanged =
-              Number(prev.mferencePort ?? DEFAULT_PORTS.mference) !== patch.mferencePort ||
-              Number(prev.mferenceMaxContext ?? 32768) !== patch.mferenceMaxContext ||
-              (patch.mferenceProjectDir !== undefined &&
-                (prev.mferenceProjectDir || SVC_DEFAULT_MFERENCE_DIR) !== patch.mferenceProjectDir);
+              Number(prev.watershedPort ?? DEFAULT_PORTS.watershed) !== patch.watershedPort ||
+              Number(prev.watershedMaxContext ?? 16384) !== patch.watershedMaxContext ||
+              Number(prev.watershedExpertPoolMB ?? 5120) !== patch.watershedExpertPoolMB ||
+              Number(prev.watershedIoThreads ?? 0) !== patch.watershedIoThreads ||
+              Boolean(prev.watershedKeepWarm !== false) !== Boolean(patch.watershedKeepWarm) ||
+              Boolean(prev.watershedKvHalf !== false) !== Boolean(patch.watershedKvHalf) ||
+              (patch.watershedProjectDir !== undefined &&
+                (prev.watershedProjectDir || SVC_DEFAULT_WATERSHED_DIR) !== patch.watershedProjectDir);
           } else if (engine === 'maple-mlx') {
             processChanged = Number(prev.maplePort ?? DEFAULT_PORTS.maple) !== patch.maplePort;
             idleChanged = Number(prev.idleUnloadMin ?? 30) !== Number(patch.idleUnloadMin ?? 30);
@@ -718,10 +726,18 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
     } else if (isQwenQa) {
       setSvcForm((prev) => ({ ...prev, qwenQaPort: DEFAULT_PORTS['qwen-qa'], idleUnloadMin: 30 }));
       setQwenQaConfig({ ...DEFAULT_QWEN_QA_CONFIG });
-    } else if (isMference) {
-      setSvcForm((prev) => ({ ...prev, mferencePort: DEFAULT_PORTS.mference, mferenceMaxContext: 32768 }));
-      setSvcMferenceProjectDir(SVC_DEFAULT_MFERENCE_DIR);
-      setMferenceConfig({ ...DEFAULT_MFERENCE_CONFIG });
+    } else if (isWatershed) {
+      setSvcForm((prev) => ({
+        ...prev,
+        watershedPort: DEFAULT_PORTS.watershed,
+        watershedMaxContext: 16384,
+        watershedExpertPoolMB: 5120,
+        watershedIoThreads: 0,
+        watershedKeepWarm: true,
+        watershedKvHalf: true,
+      }));
+      setSvcWatershedProjectDir(SVC_DEFAULT_WATERSHED_DIR);
+      setWatershedConfig({ ...DEFAULT_WATERSHED_CONFIG });
     } else if (isDeepSeek) {
       setDeepSeekConfig((prev) => ({ ...DEFAULT_DEEPSEEK_CONFIG, apiKey: prev.apiKey }));
       setDsCustomModelId('');
@@ -743,18 +759,65 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
   const cardState = deriveServiceState({ status: svcStatus?.status });
   const headerPort = svcStatus?.activeProvider === 'deepseek' ? undefined : (svcStatus?.port ?? undefined);
 
-  const providerTabs: Array<{
+  type ProviderTabItem = {
     id: ActiveChatProvider;
     labelKey: TranslationKeys;
     capKey: TranslationKeys;
     dotStatus?: string;
-  }> = [
-    { id: 'ttf', labelKey: 'modelEngineTTF', capKey: 'chatModelCapTTF', dotStatus: svcStatus?.ttf?.status },
-    { id: 'mference', labelKey: 'modelEngineMference', capKey: 'chatModelCapMference', dotStatus: svcStatus?.mference?.status },
-    { id: 'maple', labelKey: 'modelEngineMaple', capKey: 'chatModelCapMaple', dotStatus: svcStatus?.maple?.status },
+  };
+  const localTabs: ProviderTabItem[] = [
     { id: 'qwen-qa', labelKey: 'modelEngineQwenQa', capKey: 'chatModelCapQwenQa', dotStatus: svcStatus?.qwenQa?.status },
+    { id: 'maple', labelKey: 'modelEngineMaple', capKey: 'chatModelCapMaple', dotStatus: svcStatus?.maple?.status },
+    { id: 'watershed', labelKey: 'modelEngineWatershed', capKey: 'chatModelCapWatershed', dotStatus: svcStatus?.watershed?.status },
+    { id: 'ttf', labelKey: 'modelEngineTTF', capKey: 'chatModelCapTTF', dotStatus: svcStatus?.ttf?.status },
+  ];
+  const cloudTabs: ProviderTabItem[] = [
     { id: 'deepseek', labelKey: 'providerDeepSeekShort', capKey: 'chatModelCapDeepSeek', dotStatus: svcStatus?.deepseek?.status },
   ];
+
+  const renderProviderTab = (tab: ProviderTabItem) => {
+    const selected = viewingProvider === tab.id;
+    const active = activeProvider === tab.id;
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        onClick={() => handleSelectTab(tab.id)}
+        className={`px-3 py-2.5 rounded-lg text-left transition-all cursor-pointer flex flex-col gap-0.5 ${
+          selected
+            ? `bg-white dark:bg-[#2a2c34] shadow-sm ring-1 ${palette.ringActive}`
+            : 'hover:bg-white/60 dark:hover:bg-white/[0.04]'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
+                SERVICE_STATE_CARD_DOT_CLASS[deriveServiceState({ status: tab.dotStatus })]
+              }`}
+            />
+            <span
+              className={`text-[11.5px] truncate ${
+                selected
+                  ? `font-semibold ${palette.text}`
+                  : 'font-medium text-zinc-700 dark:text-zinc-200'
+              }`}
+            >
+              {t(tab.labelKey)}
+            </span>
+          </div>
+          {active && (
+            <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium flex-shrink-0 ${palette.badge}`}>
+              {t('chatModelActiveBadge')}
+            </span>
+          )}
+        </div>
+        <span className="text-[10px] text-zinc-400 dark:text-zinc-500 truncate pl-3">
+          {t(tab.capKey)}
+        </span>
+      </button>
+    );
+  };
 
   const mapleRuntimeState = mapleAssets?.runtime.installState;
   const mapleDownloadState = mapleAssets?.model.downloadState;
@@ -794,51 +857,24 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         stateText={formatServiceStateText(cardState, t, headerPort)}
       />
 
-      {/* 2. 统一五模型源选择器（点击仅查看/编辑，点确认按钮才真正切换） */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 p-1 bg-black/[0.04] dark:bg-white/[0.04] rounded-xl border border-black/5 dark:border-white/5">
-        {providerTabs.map((tab) => {
-          const selected = viewingProvider === tab.id;
-          const active = activeProvider === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleSelectTab(tab.id)}
-              className={`px-2.5 py-2 rounded-lg text-left transition-all cursor-pointer flex flex-col gap-0.5 ${
-                selected
-                  ? `bg-white dark:bg-[#2a2c34] shadow-sm ring-1 ${palette.ringActive}`
-                  : 'hover:bg-white/60 dark:hover:bg-white/[0.04]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                      SERVICE_STATE_CARD_DOT_CLASS[deriveServiceState({ status: tab.dotStatus })]
-                    }`}
-                  />
-                  <span
-                    className={`text-[11px] truncate ${
-                      selected
-                        ? `font-semibold ${palette.text}`
-                        : 'font-medium text-zinc-700 dark:text-zinc-200'
-                    }`}
-                  >
-                    {t(tab.labelKey)}
-                  </span>
-                </div>
-                {active && (
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium flex-shrink-0 ${palette.badge}`}>
-                    {t('chatModelActiveBadge')}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] text-zinc-400 dark:text-zinc-500 truncate pl-3">
-                {t(tab.capKey)}
-              </span>
-            </button>
-          );
-        })}
+      {/* 2. 方案 A：本地模型 / 云端 API 上下两栏横置选择器（点击仅查看/编辑，点确认按钮才真正切换） */}
+      <div className="p-2 bg-black/[0.04] dark:bg-white/[0.04] rounded-xl border border-black/5 dark:border-white/5 space-y-2.5">
+        <div className="space-y-1.5">
+          <div className="px-1 text-[10px] font-medium tracking-wide text-zinc-500 dark:text-zinc-400">
+            {t('chatModelLocalSection')}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {localTabs.map(renderProviderTab)}
+          </div>
+        </div>
+        <div className="pt-2 border-t border-black/5 dark:border-white/5 space-y-1.5">
+          <div className="px-1 text-[10px] font-medium tracking-wide text-zinc-500 dark:text-zinc-400">
+            {t('chatModelCloudSection')}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {cloudTabs.map(renderProviderTab)}
+          </div>
+        </div>
       </div>
 
       {/* 3. 就绪状态与连接区 */}
@@ -1024,7 +1060,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                 <span>{t('chatModelReadyDir')}</span>
               </span>
               <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 truncate">
-                {isMference ? svcMferenceProjectDir : svcProjectDir}
+                {isWatershed ? svcWatershedProjectDir : svcProjectDir}
               </span>
             </div>
             <button
@@ -1047,12 +1083,12 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
             <div className="flex gap-2">
               <input
                 type="text"
-                value={isMference ? svcMferenceProjectDir : svcProjectDir}
+                value={isWatershed ? svcWatershedProjectDir : svcProjectDir}
                 onChange={(e) => {
-                  if (isMference) setSvcMferenceProjectDir(e.target.value);
+                  if (isWatershed) setSvcWatershedProjectDir(e.target.value);
                   else setSvcProjectDir(e.target.value);
                 }}
-                placeholder={isMference ? SVC_DEFAULT_MFERENCE_DIR : SVC_DEFAULT_PROJECT_DIR}
+                placeholder={isWatershed ? SVC_DEFAULT_WATERSHED_DIR : SVC_DEFAULT_PROJECT_DIR}
                 className={`flex-1 bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] font-mono focus:outline-none ${palette.focus}`}
               />
               <button
@@ -1160,8 +1196,8 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                 ? t('systemPromptPlaceholderQwenQa')
                 : isMaple
                 ? t('systemPromptPlaceholderMaple')
-                : isMference
-                ? t('systemPromptPlaceholderMference')
+                : isWatershed
+                ? t('systemPromptPlaceholderWatershed')
                 : t('systemPromptPlaceholderLocal')
             }
             className={`w-full bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] ${palette.focus} focus:outline-none resize-none leading-relaxed`}
@@ -1201,12 +1237,12 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         open={advancedOpen}
         onToggleOpen={() => setAdvancedOpen((v) => !v)}
         viewingProvider={viewingProvider}
-        projectDir={isMference ? svcMferenceProjectDir : svcProjectDir}
+        projectDir={isWatershed ? svcWatershedProjectDir : svcProjectDir}
         onProjectDirChange={(val) => {
-          if (isMference) setSvcMferenceProjectDir(val);
+          if (isWatershed) setSvcWatershedProjectDir(val);
           else setSvcProjectDir(val);
         }}
-        projectDirPlaceholder={isMference ? SVC_DEFAULT_MFERENCE_DIR : SVC_DEFAULT_PROJECT_DIR}
+        projectDirPlaceholder={isWatershed ? SVC_DEFAULT_WATERSHED_DIR : SVC_DEFAULT_PROJECT_DIR}
         onBrowseDirectory={handleBrowseDirectory}
         port={currentPort}
         onPortChange={setCurrentPort}
@@ -1214,8 +1250,16 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         onAllowUnbackedContextChange={(val) => setSvcForm((prev) => ({ ...prev, allowUnbackedContext: val }))}
         idleUnloadMin={Number(svcForm.idleUnloadMin ?? 30)}
         onIdleUnloadMinChange={(val) => setSvcForm((prev) => ({ ...prev, idleUnloadMin: val }))}
-        mferenceReasoningEffort={mferenceConfig.reasoningEffort}
-        onMferenceReasoningEffortChange={(val) => setMferenceConfig((prev) => ({ ...prev, reasoningEffort: val }))}
+        watershedReasoningEffort={watershedConfig.reasoningEffort}
+        onWatershedReasoningEffortChange={(val) => setWatershedConfig((prev) => ({ ...prev, reasoningEffort: val }))}
+        watershedExpertPoolMB={Number(svcForm.watershedExpertPoolMB ?? 5120)}
+        onWatershedExpertPoolMBChange={(val) => setSvcForm((prev) => ({ ...prev, watershedExpertPoolMB: val }))}
+        watershedIoThreads={Number(svcForm.watershedIoThreads ?? 0)}
+        onWatershedIoThreadsChange={(val) => setSvcForm((prev) => ({ ...prev, watershedIoThreads: val }))}
+        watershedKeepWarm={svcForm.watershedKeepWarm !== false}
+        onWatershedKeepWarmChange={(val) => setSvcForm((prev) => ({ ...prev, watershedKeepWarm: val }))}
+        watershedKvHalf={svcForm.watershedKvHalf !== false}
+        onWatershedKvHalfChange={(val) => setSvcForm((prev) => ({ ...prev, watershedKvHalf: val }))}
         deepseekBaseUrl={deepseekConfig.baseUrl}
         onDeepSeekBaseUrlChange={(val) => setDeepSeekConfig((prev) => ({ ...prev, baseUrl: val }))}
         deepseekCustomModelId={dsCustomModelId}

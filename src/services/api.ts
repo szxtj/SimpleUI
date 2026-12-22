@@ -312,7 +312,7 @@ export class WikiAPI {
   }
 }
 
-export type ModelEngine = 'turbo-fieldfare' | 'mference' | 'maple-mlx' | 'qwen-qa';
+export type ModelEngine = 'turbo-fieldfare' | 'watershed' | 'maple-mlx' | 'qwen-qa';
 
 /** 下载/安装任务状态（与 asr/tts 下载器同名字段，便于复用同一套进度条 UI） */
 export interface AssetTaskState {
@@ -380,7 +380,7 @@ export interface SingleEngineStatus {
   assets?: MapleAssets | QwenQaAssets;
 }
 
-export type ActiveChatProvider = 'ttf' | 'mference' | 'maple' | 'qwen-qa' | 'deepseek';
+export type ActiveChatProvider = 'qwen-qa' | 'watershed' | 'ttf' | 'maple' | 'deepseek';
 
 export interface DeepSeekServiceStatus {
   status: 'running' | 'stopped';
@@ -408,7 +408,7 @@ export interface ModelServiceStatus {
   config?: ModelServiceConfig;
   /** 独立五模型源状态（本地四引擎 + 云端 DeepSeek 同级） */
   ttf: SingleEngineStatus;
-  mference: SingleEngineStatus;
+  watershed?: SingleEngineStatus;
   /** Maple MLX（运行时 + 权重按需下载） */
   maple?: SingleEngineStatus;
   /** Qwen 3.5 9B 问答引擎（运行时复用 Maple，只有权重按需下载） */
@@ -422,7 +422,7 @@ export interface ModelServiceConfig {
   enabled: boolean;
   engine?: ModelEngine;
   ttfEnabled?: boolean;
-  mferenceEnabled?: boolean;
+  watershedEnabled?: boolean;
 
   // TurboFieldfare 运行参数
   projectDir: string;
@@ -438,15 +438,14 @@ export interface ModelServiceConfig {
   rdadvise: 'adaptive' | 'bounded' | 'default' | 'off';
   allowUnbackedContext: boolean;
 
-  // Mference 运行参数
-  mferenceProjectDir?: string;
-  mferencePort?: number;
-  mferenceMaxContext?: number;
-  mferencePromptCacheMode?: 'multi-prefix' | 'single-prefix' | 'off';
-  mferenceShadowBudget?: number;
-  mferenceVerify?: 'auto' | 'full-sha256' | 'trusted-receipt';
-  mferenceQueueLimit?: number;
-  mferencePrefillChunk?: string;
+  // Watershed (Qwen4-35B-A3B) 外置托管参数
+  watershedProjectDir?: string;
+  watershedPort?: number;
+  watershedMaxContext?: number;
+  watershedExpertPoolMB?: number;
+  watershedIoThreads?: number;
+  watershedKeepWarm?: boolean;
+  watershedKvHalf?: boolean;
 
   // Maple MLX 运行参数（运行时与权重由 SimpleUI 托管）
   mapleEnabled?: boolean;

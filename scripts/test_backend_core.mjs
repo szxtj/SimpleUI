@@ -344,7 +344,7 @@ await test('model_protocol.js resolves wire models and thinking protocol across 
   assert.strictEqual(resolveWireModel('maple-mlx', 'anything', fakeTtf), 'default_model');
   assert.strictEqual(resolveWireModel('maple', 'anything', fakeTtf), 'default_model');
   assert.strictEqual(resolveWireModel('turbo-fieldfare', '', fakeTtf), 'gemma-4-26b-a4b-it');
-  assert.strictEqual(resolveWireModel('mference', '', fakeTtf), 'qwen3.6-35b-a3b');
+  assert.strictEqual(resolveWireModel('watershed', '', fakeTtf), 'qwen4-35b-a3b-4bit');
   assert.strictEqual(resolveWireModel('deepseek', 'deepseek-v4-pro', fakeTtf), 'deepseek-v4-pro');
 
   // Thinking disabled protocol (Translate Detail Mode)
@@ -362,8 +362,8 @@ await test('model_protocol.js resolves wire models and thinking protocol across 
 
   // Thinking enabled protocol (Chat Mode)
   assert.deepStrictEqual(
-    applyThinkingProtocol({}, 'mference', { enabled: true, reasoningEffort: 'high' }),
-    { chat_template_kwargs: { enable_thinking: true }, reasoning_effort: 'xhigh' }
+    applyThinkingProtocol({}, 'watershed', { enabled: true, reasoningEffort: 'high' }),
+    { chat_template_kwargs: { enable_thinking: true }, reasoning_effort: 'high' }
   );
   assert.deepStrictEqual(
     applyThinkingProtocol({}, 'deepseek', { enabled: true, reasoningEffort: 'max' }),
@@ -398,8 +398,8 @@ await test('context_budget.js enforces isolated calibration, vision-aware image 
     truncateTextToTokenBudget,
   } = await import(pathToFileURL(path.join(ROOT, 'server/context_budget.js')).href);
 
-  // 5 isolated providers, no legacy local/custom
-  assert.deepStrictEqual(CALIBRATION_PROVIDERS, ['ttf', 'mference', 'maple', 'qwen-qa', 'deepseek']);
+  // 5 isolated providers, no legacy local/custom/mference
+  assert.deepStrictEqual(CALIBRATION_PROVIDERS, ['ttf', 'watershed', 'maple', 'qwen-qa', 'deepseek']);
   const factors = createDefaultCalibrationFactors();
   assert.strictEqual('local' in factors, false);
   assert.strictEqual('custom' in factors, false);
@@ -417,9 +417,9 @@ await test('context_budget.js enforces isolated calibration, vision-aware image 
   assert.strictEqual(b16.triggerThreshold, Math.floor(8192 * 0.85));
   assert.strictEqual(b16.targetThreshold, Math.floor(8192 * 0.7));
 
-  // Vision-aware image tokens: 0 on maple/mference, >0 on ttf/qwen-qa/deepseek
+  // Vision-aware image tokens: 0 on maple/watershed, >0 on ttf/qwen-qa/deepseek
   assert.strictEqual(estimateImageTokens(3, 'maple'), 0);
-  assert.strictEqual(estimateImageTokens(3, 'mference'), 0);
+  assert.strictEqual(estimateImageTokens(3, 'watershed'), 0);
   assert.strictEqual(estimateImageTokens(2, 'ttf'), 1152);
   assert.strictEqual(estimateImageTokens(2, 'qwen-qa'), 1152);
   assert.strictEqual(estimateImageTokens(1, 'deepseek'), 1400);
@@ -538,7 +538,7 @@ await test('17. Unified IdleUnloadController, SingleflightRunner, and Chat Model
   assert.doesNotMatch(ttfSrc, /checkIdleAutoReset\(/);
   assert.match(ttfSrc, /async ensureRunning\(engine\)/);
   assert.match(ttfSrc, /ttfStatus = 'standby'/);
-  assert.match(ttfSrc, /mferenceStatus = 'standby'/);
+  assert.match(ttfSrc, /watershedStatus = 'standby'/);
   assert.match(ttfSrc, /mapleStatus = 'standby'/);
   assert.match(ttfSrc, /qwenQaStatus = 'standby'/);
   assert.match(ttfSrc, /本地模型启动不自动加载/);
@@ -910,6 +910,50 @@ await test('20. Session recycle bin lifecycle, asset protection, and 30-day star
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+// 21. Watershed (Qwen4-35B-A3B) external managed engine wiring, protocol, budget, vision=false, and auth key
+await test('21. Watershed external engine wiring, protocol, vision guard, and optimal defaults', async () => {
+  const { ALL_ENGINES, ENGINE_METADATA, DEFAULT_MODEL_CONFIG, PROVIDER_TO_ENGINE } = await import(
+    pathToFileURL(path.join(ROOT, 'server/ttf_service.js')).href
+  );
+  assert.ok(ALL_ENGINES.includes('watershed'));
+  assert.strictEqual(PROVIDER_TO_ENGINE.watershed, 'watershed');
+  assert.strictEqual(ENGINE_METADATA.watershed.defaultPort, 1244);
+  assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedMaxContext, 16384);
+  assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedExpertPoolMB, 5120);
+  assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedKeepWarm, true);
+  assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedKvHalf, true);
+  assert.ok(!ALL_ENGINES.includes('mference'));
+  assert.strictEqual(DEFAULT_MODEL_CONFIG.engine, 'qwen-qa');
+  assert.ok(fs.existsSync(path.join(ROOT, 'server/watershed_server.sh')));
+  assert.ok(!fs.existsSync(path.join(ROOT, 'server/mference_server.sh')));
+
+  const { resolveWireModel, applyThinkingProtocol } = await import(
+    pathToFileURL(path.join(ROOT, 'server/model_protocol.js')).href
+  );
+  assert.strictEqual(resolveWireModel('watershed'), 'qwen4-35b-a3b-4bit');
+  const offPayload = applyThinkingProtocol({}, 'watershed', { enabled: false });
+  assert.deepStrictEqual(offPayload.chat_template_kwargs, { enable_thinking: false });
+  assert.strictEqual(offPayload.reasoning_effort, 'none');
+  const onMedPayload = applyThinkingProtocol({}, 'watershed', { enabled: true, reasoningEffort: 'medium' });
+  assert.deepStrictEqual(onMedPayload.chat_template_kwargs, { enable_thinking: true });
+  assert.strictEqual(onMedPayload.reasoning_effort, 'high');
+
+  const { CALIBRATION_PROVIDERS, supportsVisionForProvider } = await import(
+    pathToFileURL(path.join(ROOT, 'server/context_budget.js')).href
+  );
+  assert.ok(CALIBRATION_PROVIDERS.includes('watershed'));
+  assert.strictEqual(supportsVisionForProvider('watershed'), false);
+
+  const storageSrc = fs.readFileSync(path.join(ROOT, 'src/services/storage.ts'), 'utf8');
+  assert.match(storageSrc, /DEFAULT_WATERSHED_CONFIG/);
+  assert.match(storageSrc, /apiProvider: 'qwen-qa'/);
+  assert.match(storageSrc, /temperature: 0\.7/);
+  assert.match(storageSrc, /topP: 0\.8/);
+
+  const svcStateSrc = fs.readFileSync(path.join(ROOT, 'src/utils/serviceState.ts'), 'utf8');
+  assert.match(svcStateSrc, /if \(state === 'standby'\) return t\('statusStandby'\)/);
 });
 
 console.log(`\n🎉 All ${passed} backend core regression tests passed!`);

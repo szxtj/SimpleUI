@@ -30,7 +30,7 @@ export function isThinkingForced(provider?: ApiProvider): boolean {
  * Mference 不支持：ttf_service 的引擎元数据里 vision 硬编码 false（gturbo 运行时
  * 未挂 mmproj）。两个窗口都用本函数判定，行为天然一致。
  */
-const VISION_UNSUPPORTED = new Set<ApiProvider>(['maple', 'mference']);
+const VISION_UNSUPPORTED = new Set<ApiProvider>(['maple', 'watershed']);
 
 export function supportsVision(provider?: ApiProvider): boolean {
   return provider ? !VISION_UNSUPPORTED.has(provider) : true;

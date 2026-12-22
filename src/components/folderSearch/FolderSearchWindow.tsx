@@ -313,7 +313,7 @@ export const FolderSearchWindow: React.FC = () => {
         </div>
 
         <div className="px-3.5 py-2.5 border-t border-black/5 dark:border-white/5 text-[10.5px] leading-relaxed text-zinc-500 dark:text-zinc-500">
-          EmbeddingGemma-2 · {embed?.installed === 'full' ? '文本 + 视觉 int8' : embed?.installed === 'text' ? '仅文本 int8' : '未下载'}
+          EmbeddingGemma-2 · {embed?.installed === 'full' ? t('folderSearchModelFullDesc') : embed?.installed === 'text' ? t('folderSearchModelTextDesc') : t('folderSearchModelMissingDesc')}
           <br />{t('folderSearchLocalOnly')}
         </div>
       </aside>

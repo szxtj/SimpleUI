@@ -93,9 +93,9 @@ const DETAIL_BASE_PARAMS = {
     repetition_penalty: 1.0,
     max_tokens: 8192,
   },
-  mference: {
-    temperature: 1.0,
-    top_p: 0.95,
+  watershed: {
+    temperature: 0.7,
+    top_p: 0.8,
     top_k: 20,
     min_p: 0.0,
     presence_penalty: 1.5,
@@ -124,7 +124,7 @@ const DETAIL_BASE_PARAMS = {
 /** 基础模型服务各引擎的请求模型名（与前端默认值一致） */
 const BASE_MODEL_IDS = {
   'turbo-fieldfare': 'gemma-4-26b-a4b-it',
-  mference: 'qwen3.6-35b-a3b',
+  watershed: 'qwen4-35b-a3b-4bit',
   'maple-mlx': 'default_model',
   'qwen-qa': 'Qwen3.5-9B-MLX-4bit',
 };
@@ -571,7 +571,7 @@ class TranslateService {
     } catch {
       st = null;
     }
-    const provider = st?.activeProvider || 'ttf';
+    const provider = st?.activeProvider || 'qwen-qa';
     if (provider === 'deepseek') {
       const ds = readSharedDeepSeek();
       return {
@@ -585,8 +585,14 @@ class TranslateService {
         baseUrl: ds.baseUrl,
       };
     }
-    const engine = st?.activeEngine || ttfService.getActiveEngine();
-    const port = st?.port ?? ttfService.getActivePort();
+    const mapProviderToEngine = {
+      ttf: 'turbo-fieldfare',
+      watershed: 'watershed',
+      maple: 'maple-mlx',
+      'qwen-qa': 'qwen-qa',
+    };
+    const engine = mapProviderToEngine[provider] || 'qwen-qa';
+    const port = ttfService.portForEngine(engine);
     return {
       provider,
       engine,
@@ -714,6 +720,7 @@ class TranslateService {
       ttfService.beginRequest(engine);
       try {
         res = await postJson(`http://127.0.0.1:${effectivePort}/v1/chat/completions`, payload, {
+          headers: ttfService.authHeadersForPort ? ttfService.authHeadersForPort(effectivePort) : undefined,
           timeoutMs: 120000,
         });
       } catch {

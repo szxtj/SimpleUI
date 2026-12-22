@@ -17,6 +17,7 @@
 //     (默认端口 1243，含视觉塔，支持图片输入)；只托管权重（见 qwen_qa_download.js）。
 
 import { spawn, execSync } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -37,18 +38,19 @@ const HOME = os.homedir();
 const userConfigDir = path.join(HOME, 'Library', 'Application Support', 'SimpleUI');
 const CONFIG_FILE = path.join(userConfigDir, 'model_config.json');
 const SETTINGS_FILE = path.join(userConfigDir, 'settings.json');
+const WATERSHED_API_KEY_FILE = path.join(userConfigDir, 'watershed_api_key');
 
 export const PROVIDER_TO_ENGINE = {
   ttf: 'turbo-fieldfare',
   local: 'turbo-fieldfare',
-  mference: 'mference',
+  watershed: 'watershed',
   maple: 'maple-mlx',
   'qwen-qa': 'qwen-qa',
 };
 
 export const ENGINE_TO_PROVIDER = {
   'turbo-fieldfare': 'ttf',
-  mference: 'mference',
+  watershed: 'watershed',
   'maple-mlx': 'maple',
   'qwen-qa': 'qwen-qa',
 };
@@ -68,11 +70,11 @@ function readAppSettingsSafe() {
 }
 
 function normalizeActiveProvider(raw) {
-  if (raw === 'local' || raw === 'custom') return 'ttf';
-  if (raw === 'ttf' || raw === 'mference' || raw === 'maple' || raw === 'qwen-qa' || raw === 'deepseek') {
+  if (raw === 'local' || raw === 'custom') return 'qwen-qa';
+  if (raw === 'ttf' || raw === 'watershed' || raw === 'maple' || raw === 'qwen-qa' || raw === 'deepseek') {
     return raw;
   }
-  return 'ttf';
+  return 'qwen-qa';
 }
 
 // 兼容导出：TurboFieldfareBar 读取的 config.env
@@ -90,15 +92,15 @@ export const ENGINE_METADATA = {
     projectUrl: 'https://github.com/drumih/turbo-fieldfare',
     scriptBasename: 'ttf_server.sh',
   },
-  'mference': {
-    name: 'Mference',
-    modelName: 'Qwen 3.6 35B-A3B',
-    defaultPort: 1241,
-    binaryBasename: 'MferenceServer',
-    pidFile: '/tmp/mference_server.pid',
-    logFile: path.join(HOME, 'Library', 'Logs', 'mference.log'),
-    projectUrl: 'https://github.com/NeelM0906/Mference',
-    scriptBasename: 'mference_server.sh',
+  'watershed': {
+    name: 'Watershed',
+    modelName: 'Qwen4-35B-A3B (4-bit)',
+    defaultPort: 1244,
+    binaryBasename: 'watershed-next-cli',
+    pidFile: '/tmp/watershed_server.pid',
+    logFile: path.join(HOME, 'Library', 'Logs', 'watershed.log'),
+    projectUrl: 'https://github.com/mpesce/watershed-next',
+    scriptBasename: 'watershed_server.sh',
   },
   'maple-mlx': {
     name: 'Maple MLX',
@@ -125,9 +127,41 @@ export const ENGINE_METADATA = {
 };
 
 /** 全部受管引擎（顺序即界面顺序） */
-export const ALL_ENGINES = ['turbo-fieldfare', 'mference', 'maple-mlx', 'qwen-qa'];
+export const ALL_ENGINES = ['qwen-qa', 'watershed', 'turbo-fieldfare', 'maple-mlx'];
 
-const defaultMferenceDir = path.join(HOME, 'Mference');
+const defaultWatershedDir = '/Volumes/JustinSSD/watershed-next';
+
+export function findWatershedModelDir(projectDir) {
+  const candidates = [
+    path.join(projectDir, 'models', 'Qwen4-35B-A3B-MLX-4bit'),
+    path.join(projectDir, 'models', 'Qwen4-35B-A3B-mlx-3bit'),
+    path.join(projectDir, 'models', 'Qwen4-35B-A3B-mlx-3bit-dwq'),
+  ];
+  const hasWeights = (dir) => {
+    try {
+      if (!fs.existsSync(path.join(dir, 'config.json')) || !fs.existsSync(path.join(dir, 'tokenizer.json'))) {
+        return false;
+      }
+      return fs.readdirSync(dir).some((f) => f.endsWith('.safetensors'));
+    } catch {
+      return false;
+    }
+  };
+  for (const dir of candidates) {
+    if (hasWeights(dir)) return dir;
+  }
+  try {
+    const modelsRoot = path.join(projectDir, 'models');
+    if (fs.existsSync(modelsRoot)) {
+      for (const ent of fs.readdirSync(modelsRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+        const full = path.join(modelsRoot, ent.name);
+        if (hasWeights(full)) return full;
+      }
+    }
+  } catch {}
+  return candidates[0];
+}
 
 // Maple MLX 的运行时与权重由 SimpleUI 托管（非用户自备仓库）
 export const SUPPORT_DIR = path.join(userConfigDir);
@@ -138,9 +172,9 @@ export const DEFAULT_QWEN_QA_MODEL_DIR = path.join(SUPPORT_DIR, 'models', 'qwen3
 
 export const DEFAULT_MODEL_CONFIG = {
   enabled: false,
-  engine: 'turbo-fieldfare', // 'turbo-fieldfare' | 'mference' | 'maple-mlx' | 'qwen-qa'
+  engine: 'qwen-qa', // 'qwen-qa' | 'watershed' | 'turbo-fieldfare' | 'maple-mlx'
   ttfEnabled: false,
-  mferenceEnabled: false,
+  watershedEnabled: false,
   mapleEnabled: false,
   qwenQaEnabled: false,
 
@@ -158,15 +192,14 @@ export const DEFAULT_MODEL_CONFIG = {
   rdadvise: 'adaptive',
   allowUnbackedContext: false,
 
-  // 2. Mference 配置参数
-  mferenceProjectDir: defaultMferenceDir,
-  mferencePort: 1241,
-  mferenceMaxContext: 32768,
-  mferencePromptCacheMode: 'multi-prefix',
-  mferenceShadowBudget: 4,
-  mferenceVerify: 'auto',
-  mferenceQueueLimit: 4,
-  mferencePrefillChunk: 'auto',
+  // 2. Watershed (Qwen4-35B-A3B) 外置托管最优默认参数（M4 16GB + TB5 SSD 实测）
+  watershedProjectDir: defaultWatershedDir,
+  watershedPort: 1244,
+  watershedMaxContext: 16384,
+  watershedExpertPoolMB: 5120,
+  watershedIoThreads: 0,
+  watershedKeepWarm: true,
+  watershedKvHalf: true,
 
   // 3. Maple MLX 配置参数（运行时 + 权重由 SimpleUI 托管）
   maplePort: 1242,
@@ -200,13 +233,10 @@ const ENUMS = {
   thinking: ['default', 'on', 'off'],
   rdadvise: ['adaptive', 'bounded', 'default', 'off'],
   maxContext: [4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144],
-  // Mference
-  mferenceMaxContext: [4096, 8192, 16384, 32768, 65536, 128000, 262144],
-  mferencePromptCacheMode: ['multi-prefix', 'single-prefix', 'off'],
-  mferenceShadowBudget: [0, 1, 2, 3, 4, 6, 8],
-  mferenceVerify: ['auto', 'full-sha256', 'trusted-receipt'],
-  mferenceQueueLimit: [1, 2, 4, 8, 16, 32],
-  mferencePrefillChunk: ['auto', '32', '64', '128', '256', '512', '1024', '2048', '4096'],
+  // Watershed (Qwen4-35B-A3B)
+  watershedMaxContext: [8192, 16384, 32768],
+  watershedExpertPoolMB: [0, 1024, 2048, 3072, 4096, 5120, 6144],
+  watershedIoThreads: [0, 4, 8, 12, 16],
   // Maple MLX（mlx_lm.server 只接受生成参数，没有上下文/专家槽概念）
   maplePromptCacheSize: [1, 2, 4, 8, 16],
   maplePrefillStepSize: [512, 1024, 2048, 4096],
@@ -253,7 +283,7 @@ function sanitizeConfig(partial) {
   const out = {};
   if (partial.enabled !== undefined) out.enabled = partial.enabled === true || partial.enabled === 'true';
   if (partial.ttfEnabled !== undefined) out.ttfEnabled = partial.ttfEnabled === true || partial.ttfEnabled === 'true';
-  if (partial.mferenceEnabled !== undefined) out.mferenceEnabled = partial.mferenceEnabled === true || partial.mferenceEnabled === 'true';
+  if (partial.watershedEnabled !== undefined) out.watershedEnabled = partial.watershedEnabled === true || partial.watershedEnabled === 'true';
   if (partial.mapleEnabled !== undefined) out.mapleEnabled = partial.mapleEnabled === true || partial.mapleEnabled === 'true';
   if (partial.qwenQaEnabled !== undefined) out.qwenQaEnabled = partial.qwenQaEnabled === true || partial.qwenQaEnabled === 'true';
   if (partial.engine !== undefined && ENUMS.engine.includes(partial.engine)) {
@@ -288,36 +318,32 @@ function sanitizeConfig(partial) {
     out.allowUnbackedContext = partial.allowUnbackedContext === true || partial.allowUnbackedContext === 'true';
   }
 
-  // Mference
-  if (partial.mferenceProjectDir !== undefined) {
-    const dir = String(partial.mferenceProjectDir || '').trim();
-    if (dir) out.mferenceProjectDir = dir;
+  // Watershed (Qwen4-35B-A3B)
+  if (partial.watershedProjectDir !== undefined) {
+    const dir = String(partial.watershedProjectDir || '').trim();
+    if (dir) out.watershedProjectDir = dir;
   }
-  if (partial.mferencePort !== undefined) {
-    const port = Number(partial.mferencePort);
-    if (Number.isInteger(port) && port >= 1024 && port <= 65535) out.mferencePort = port;
+  if (partial.watershedPort !== undefined) {
+    const port = Number(partial.watershedPort);
+    if (Number.isInteger(port) && port >= 1024 && port <= 65535) out.watershedPort = port;
   }
-  if (partial.mferenceMaxContext !== undefined) {
-    const v = Number(partial.mferenceMaxContext);
-    if (ENUMS.mferenceMaxContext.includes(v)) out.mferenceMaxContext = v;
+  if (partial.watershedMaxContext !== undefined) {
+    const v = Number(partial.watershedMaxContext);
+    if (ENUMS.watershedMaxContext.includes(v)) out.watershedMaxContext = v;
   }
-  if (partial.mferencePromptCacheMode !== undefined && ENUMS.mferencePromptCacheMode.includes(partial.mferencePromptCacheMode)) {
-    out.mferencePromptCacheMode = partial.mferencePromptCacheMode;
+  if (partial.watershedExpertPoolMB !== undefined) {
+    const v = Number(partial.watershedExpertPoolMB);
+    if (Number.isInteger(v) && v >= 0 && v <= 16384) out.watershedExpertPoolMB = v;
   }
-  if (partial.mferenceShadowBudget !== undefined) {
-    const v = Number(partial.mferenceShadowBudget);
-    if (ENUMS.mferenceShadowBudget.includes(v)) out.mferenceShadowBudget = v;
+  if (partial.watershedIoThreads !== undefined) {
+    const v = Number(partial.watershedIoThreads);
+    if (Number.isInteger(v) && v >= 0 && v <= 32) out.watershedIoThreads = v;
   }
-  if (partial.mferenceVerify !== undefined && ENUMS.mferenceVerify.includes(partial.mferenceVerify)) {
-    out.mferenceVerify = partial.mferenceVerify;
+  if (partial.watershedKeepWarm !== undefined) {
+    out.watershedKeepWarm = partial.watershedKeepWarm === true || partial.watershedKeepWarm === 'true';
   }
-  if (partial.mferenceQueueLimit !== undefined) {
-    const v = Number(partial.mferenceQueueLimit);
-    if (ENUMS.mferenceQueueLimit.includes(v)) out.mferenceQueueLimit = v;
-  }
-  if (partial.mferencePrefillChunk !== undefined) {
-    const v = String(partial.mferencePrefillChunk);
-    if (ENUMS.mferencePrefillChunk.includes(v)) out.mferencePrefillChunk = v;
+  if (partial.watershedKvHalf !== undefined) {
+    out.watershedKvHalf = partial.watershedKvHalf === true || partial.watershedKvHalf === 'true';
   }
 
   // Maple MLX：运行时与权重目录固定由 App 托管，这里刻意**不接受**路径覆写
@@ -431,7 +457,7 @@ class TtfService {
 
   getActiveEngine() {
     const engine = this.config.engine;
-    return ALL_ENGINES.includes(engine) ? engine : 'turbo-fieldfare';
+    return ALL_ENGINES.includes(engine) ? engine : 'qwen-qa';
   }
 
   getActivePort() {
@@ -440,7 +466,7 @@ class TtfService {
 
   /** 该引擎的「自动启动」独立开关对应的配置键 */
   engineEnabledKey(engine) {
-    if (engine === 'mference') return 'mferenceEnabled';
+    if (engine === 'watershed') return 'watershedEnabled';
     if (engine === 'maple-mlx') return 'mapleEnabled';
     if (engine === 'qwen-qa') return 'qwenQaEnabled';
     return 'ttfEnabled';
@@ -499,6 +525,32 @@ class TtfService {
 
   async ensureRunning(engine) {
     const target = engine || this.getActiveEngine();
+    // 严格校验当前目标引擎资产完整性：缺失时直接报错，绝不静默回退到其他引擎
+    if (target === 'qwen-qa') {
+      if (!this.getQwenQaModelDownloader().ready()) {
+        return { ok: false, error: 'model_missing', engine: target };
+      }
+    } else if (target === 'maple-mlx') {
+      if (!this.getMapleRuntimeInstaller().ready() || !this.getMapleModelDownloader().ready()) {
+        return { ok: false, error: 'model_missing', engine: target };
+      }
+    } else if (target === 'watershed') {
+      const wsDir = resolveProjectDir(this.config.watershedProjectDir, DEFAULT_MODEL_CONFIG.watershedProjectDir);
+      const wsModel = findWatershedModelDir(wsDir);
+      const ok =
+        fs.existsSync(path.join(wsDir, 'Packages/WatershedNextCore/Package.swift')) &&
+        fs.existsSync(path.join(wsDir, 'Packages/WatershedNextCore/.build/release/watershed-next-cli')) &&
+        fs.existsSync(path.join(wsModel, 'config.json')) &&
+        fs.existsSync(path.join(wsModel, 'tokenizer.json'));
+      if (!ok) return { ok: false, error: 'external_not_ready', engine: target };
+    } else if (target === 'turbo-fieldfare') {
+      const ttfDir = resolveProjectDir(this.config.projectDir, DEFAULT_MODEL_CONFIG.projectDir);
+      const ok =
+        fs.existsSync(path.join(ttfDir, 'Package.swift')) &&
+        fs.existsSync(path.join(ttfDir, '.build/release/TurboFieldfareServer')) &&
+        fs.existsSync(path.join(ttfDir, 'scratch/gemma4/manifest.json'));
+      if (!ok) return { ok: false, error: 'external_not_ready', engine: target };
+    }
     if (isPidAlive(this.readPid(target)) && (await this.checkHealth(target))) {
       this.touchIdle(target);
       return { ok: true, existing: true, engine: target, port: this.portForEngine(target) };
@@ -610,19 +662,50 @@ class TtfService {
     return null;
   }
 
+  getWatershedApiKey() {
+    if (this._watershedApiKey) return this._watershedApiKey;
+    try {
+      if (fs.existsSync(WATERSHED_API_KEY_FILE)) {
+        const existing = fs.readFileSync(WATERSHED_API_KEY_FILE, 'utf-8').trim();
+        if (existing.length >= 16) {
+          this._watershedApiKey = existing;
+          return existing;
+        }
+      }
+    } catch {}
+    const generated = crypto.randomBytes(24).toString('hex');
+    try {
+      fs.mkdirSync(userConfigDir, { recursive: true });
+      fs.writeFileSync(WATERSHED_API_KEY_FILE, generated, { encoding: 'utf-8', mode: 0o600 });
+    } catch {}
+    this._watershedApiKey = generated;
+    return generated;
+  }
+
+  /** 为绑定 0.0.0.0 的本地 Watershed 服务注入随机 Bearer Key（其余端口返回空对象） */
+  authHeadersForPort(port) {
+    const targetPort = Number(port);
+    if (!Number.isFinite(targetPort)) return {};
+    if (targetPort === this.portForEngine('watershed')) {
+      return { Authorization: `Bearer ${this.getWatershedApiKey()}` };
+    }
+    return {};
+  }
+
   buildEnv(engine = this.getActiveEngine()) {
-    if (engine === 'mference') {
-      const projectDir = resolveProjectDir(this.config.mferenceProjectDir, DEFAULT_MODEL_CONFIG.mferenceProjectDir);
+    if (engine === 'watershed') {
+      const projectDir = resolveProjectDir(this.config.watershedProjectDir, DEFAULT_MODEL_CONFIG.watershedProjectDir);
+      const modelPath = findWatershedModelDir(projectDir);
       return {
-        MFERENCE_DIR: projectDir,
-        MFERENCE_PORT: String(this.config.mferencePort || 1241),
-        MFERENCE_MAX_CONTEXT: String(this.config.mferenceMaxContext || 32768),
-        MFERENCE_PROMPT_CACHE_MODE: this.config.mferencePromptCacheMode || 'multi-prefix',
-        MFERENCE_SHADOW_BUDGET: String(this.config.mferenceShadowBudget ?? 4),
-        MFERENCE_VERIFY: this.config.mferenceVerify || 'auto',
-        MFERENCE_QUEUE_LIMIT: String(this.config.mferenceQueueLimit || 4),
-        MFERENCE_PREFILL_CHUNK: String(this.config.mferencePrefillChunk || 'auto'),
-        MFERENCE_MODEL_ID: 'qwen3.6-35b-a3b',
+        WATERSHED_DIR: projectDir,
+        WATERSHED_MODEL_PATH: modelPath,
+        WATERSHED_PORT: String(this.config.watershedPort || 1244),
+        WATERSHED_MAX_CONTEXT: String(this.config.watershedMaxContext || 16384),
+        WATERSHED_EXPERT_POOL_MB: String(this.config.watershedExpertPoolMB ?? 5120),
+        WATERSHED_IO_THREADS: String(this.config.watershedIoThreads ?? 0),
+        WATERSHED_KEEP_WARM: this.config.watershedKeepWarm !== false ? '1' : '0',
+        WATERSHED_KV_HALF: this.config.watershedKvHalf !== false ? '1' : '0',
+        WATERSHED_API_KEY: this.getWatershedApiKey(),
       };
     }
 
@@ -673,9 +756,9 @@ class TtfService {
     // 所有配置已统一收敛至 ~/Library/Application Support/SimpleUI/model_config.json
   }
 
-  /** 任一引擎的监听端口（四引擎唯一端口映射来源） */
+  /** 任一引擎的监听端口（全部本地引擎唯一端口映射来源） */
   portForEngine(engine) {
-    if (engine === 'mference') return Number(this.config.mferencePort) || 1241;
+    if (engine === 'watershed') return Number(this.config.watershedPort) || 1244;
     if (engine === 'maple-mlx') return Number(this.config.maplePort) || 1242;
     if (engine === 'qwen-qa') return Number(this.config.qwenQaPort) || 1243;
     return Number(this.config.port) || 1235;
@@ -735,30 +818,40 @@ class TtfService {
       ttfStatus = 'standby';
     }
 
-    // 2. 独立探测 Mference
-    const mferencePid = this.readPid('mference');
-    const mferenceAlive = isPidAlive(mferencePid);
-    const mferenceHealthy = mferenceAlive ? await this.checkHealth('mference') : false;
-    let mferenceStatus = 'stopped';
-    if (this.pendingOp && this.pendingOpEngine === 'mference') {
-      mferenceStatus = this.pendingOp;
-    } else if (mferenceAlive && mferenceHealthy) {
-      mferenceStatus = 'running';
-    } else if (mferenceAlive) {
-      mferenceStatus = 'loading';
+    // 2. 独立探测 Watershed (Qwen4-35B-A3B)
+    const watershedPid = this.readPid('watershed');
+    const watershedAlive = isPidAlive(watershedPid);
+    const watershedHealthy = watershedAlive ? await this.checkHealth('watershed') : false;
+    let watershedStatus = 'stopped';
+    if (this.pendingOp && this.pendingOpEngine === 'watershed') {
+      watershedStatus = this.pendingOp;
+    } else if (watershedAlive && watershedHealthy) {
+      watershedStatus = 'running';
+    } else if (watershedAlive) {
+      watershedStatus = 'loading';
     }
 
-    const mferenceProjectDir = resolveProjectDir(this.config.mferenceProjectDir, DEFAULT_MODEL_CONFIG.mferenceProjectDir);
-    const mferenceModelPath = path.join(mferenceProjectDir, 'scratch/qwen36.gturbo');
-    const mferenceChecks = {
-      repo: fs.existsSync(path.join(mferenceProjectDir, 'Package.swift')),
-      binary: fs.existsSync(path.join(mferenceProjectDir, '.build/release/MferenceServer')),
-      model: fs.existsSync(path.join(mferenceModelPath, 'manifest.json')),
+    const watershedProjectDir = resolveProjectDir(this.config.watershedProjectDir, DEFAULT_MODEL_CONFIG.watershedProjectDir);
+    const watershedModelPath = findWatershedModelDir(watershedProjectDir);
+    const hasWatershedWeights = (() => {
+      try {
+        if (!fs.existsSync(path.join(watershedModelPath, 'config.json')) || !fs.existsSync(path.join(watershedModelPath, 'tokenizer.json'))) {
+          return false;
+        }
+        return fs.readdirSync(watershedModelPath).some((f) => f.endsWith('.safetensors'));
+      } catch {
+        return false;
+      }
+    })();
+    const watershedChecks = {
+      repo: fs.existsSync(path.join(watershedProjectDir, 'Packages/WatershedNextCore/Package.swift')),
+      binary: fs.existsSync(path.join(watershedProjectDir, 'Packages/WatershedNextCore/.build/release/watershed-next-cli')),
+      model: hasWatershedWeights,
       vision: false,
     };
-    const mferencePort = Number(this.config.mferencePort) || 1241;
-    if (mferenceStatus === 'stopped' && mferenceChecks.repo && mferenceChecks.binary && mferenceChecks.model) {
-      mferenceStatus = 'standby';
+    const watershedPort = Number(this.config.watershedPort) || 1244;
+    if (watershedStatus === 'stopped' && watershedChecks.repo && watershedChecks.binary && watershedChecks.model) {
+      watershedStatus = 'standby';
     }
 
     // 3. 独立探测 Maple MLX
@@ -853,18 +946,6 @@ class TtfService {
       },
     };
 
-    // 当前活跃引擎：谁在跑就是谁；都没跑则回落到配置里的选择
-    const runningEngine = ttfAlive
-      ? 'turbo-fieldfare'
-      : mferenceAlive
-      ? 'mference'
-      : mapleAlive
-      ? 'maple-mlx'
-      : qwenQaAlive
-      ? 'qwen-qa'
-      : null;
-    const activeEngine = runningEngine || this.getActiveEngine();
-
     const byEngine = {
       'turbo-fieldfare': {
         engine: 'turbo-fieldfare',
@@ -877,16 +958,16 @@ class TtfService {
         modelPath: ttfModelPath,
         projectUrl: ENGINE_METADATA['turbo-fieldfare'].projectUrl,
       },
-      mference: {
-        engine: 'mference',
-        status: mferenceStatus,
-        port: mferencePort,
-        pid: mferenceAlive ? mferencePid : null,
-        enabled: Boolean(this.config.mferenceEnabled),
-        checks: mferenceChecks,
-        projectDir: mferenceProjectDir,
-        modelPath: mferenceModelPath,
-        projectUrl: ENGINE_METADATA['mference'].projectUrl,
+      watershed: {
+        engine: 'watershed',
+        status: watershedStatus,
+        port: watershedPort,
+        pid: watershedAlive ? watershedPid : null,
+        enabled: Boolean(this.config.watershedEnabled),
+        checks: watershedChecks,
+        projectDir: watershedProjectDir,
+        modelPath: watershedModelPath,
+        projectUrl: ENGINE_METADATA['watershed'].projectUrl,
       },
       'maple-mlx': {
         engine: 'maple-mlx',
@@ -914,13 +995,15 @@ class TtfService {
       },
     };
 
-    const current = byEngine[activeEngine];
-
-    // 统一读取 settings.json 中的 activeProvider（兼容旧 custom/local 归一为 ttf）
+    // 严格读取 settings.json 中用户选中的 activeProvider；缺失时默认 qwen-qa，绝不回退或串台到其他引擎
     const appSettings = readAppSettingsSafe();
     const activeProvider = appSettings
       ? normalizeActiveProvider(appSettings.apiProvider)
-      : (ENGINE_TO_PROVIDER[activeEngine] || 'ttf');
+      : (ENGINE_TO_PROVIDER[this.getActiveEngine()] || 'qwen-qa');
+    const targetLocalEngine =
+      activeProvider === 'deepseek' ? null : (PROVIDER_TO_ENGINE[activeProvider] || 'qwen-qa');
+    const activeEngine = targetLocalEngine || this.getActiveEngine();
+    const current = byEngine[activeEngine] || byEngine['qwen-qa'];
     const dsCreds = this.resolveDeepSeekCredentials(appSettings);
     const cacheKey = `${dsCreds.baseUrl}|${dsCreds.apiKey}`;
     const cache = this._deepseekCache;
@@ -955,15 +1038,16 @@ class TtfService {
       checkedAt: deepseekCheckedAt,
     };
 
-    // 顶层状态与端口严格跟随「当前选为对话使用的模型（activeProvider）」
+    // 顶层状态与端口严格只反映用户当前选中的 activeProvider（绝不回退显示其他引擎状态）
+    const selectedLocal = targetLocalEngine ? byEngine[targetLocalEngine] : null;
     const topStatus =
       activeProvider === 'deepseek'
         ? deepseekState.status
-        : (byEngine[PROVIDER_TO_ENGINE[activeProvider] || activeEngine] || current).status;
+        : (selectedLocal ? selectedLocal.status : 'stopped');
     const topPort =
       activeProvider === 'deepseek'
         ? null
-        : (byEngine[PROVIDER_TO_ENGINE[activeProvider] || activeEngine] || current).port;
+        : (selectedLocal ? selectedLocal.port : null);
 
     return {
       activeProvider,
@@ -971,7 +1055,7 @@ class TtfService {
       engine: activeEngine,
       status: topStatus,
       port: topPort,
-      pid: activeProvider === 'deepseek' ? null : (byEngine[PROVIDER_TO_ENGINE[activeProvider] || activeEngine] || current).pid,
+      pid: activeProvider === 'deepseek' ? null : (selectedLocal ? selectedLocal.pid : null),
       projectDir: current.projectDir,
       modelPath: current.modelPath,
       projectUrl: current.projectUrl,
@@ -980,7 +1064,7 @@ class TtfService {
 
       // 独立五模型源数据（本地四引擎 + 云端 DeepSeek 同级）
       ttf: byEngine['turbo-fieldfare'],
-      mference: byEngine.mference,
+      watershed: byEngine.watershed,
       maple: byEngine['maple-mlx'],
       qwenQa: byEngine['qwen-qa'],
       deepseek: deepseekState,
@@ -1236,7 +1320,7 @@ class TtfService {
     if (
       clean.enabled !== undefined &&
       clean.ttfEnabled === undefined &&
-      clean.mferenceEnabled === undefined &&
+      clean.watershedEnabled === undefined &&
       clean.mapleEnabled === undefined &&
       clean.qwenQaEnabled === undefined
     ) {

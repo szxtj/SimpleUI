@@ -4,7 +4,7 @@ import {
   DeepSeekProviderConfig,
   ApiProvider,
   TtfProviderConfig,
-  MferenceProviderConfig,
+  WatershedProviderConfig,
   MapleProviderConfig,
   QwenQaProviderConfig,
 } from '../types/chat';
@@ -43,23 +43,23 @@ export const DEFAULT_TTF_CONFIG: TtfProviderConfig = {
   systemPrompt: 'You are a helpful assistant.',
 };
 
-/** Mference (Qwen 3.6 35B-A3B) 专属默认独立配置（依照官方推荐参数） */
-export const DEFAULT_MFERENCE_CONFIG: MferenceProviderConfig = {
-  apiPort: 1241,
+/** Watershed (Qwen4-35B-A3B, 外置托管) 专属默认独立配置（官方 README 非思考模式推荐） */
+export const DEFAULT_WATERSHED_CONFIG: WatershedProviderConfig = {
+  apiPort: 1244,
   apiBaseUrl: '',
-  modelId: 'qwen3.6-35b-a3b',
-  maxContext: 32768, // 32K default
-  maxTokens: 16384, // Linked: half of maxContext
-  temperature: 1.0, // 官方推荐 1.0
-  topP: 0.95, // 官方推荐 0.95
+  modelId: 'qwen4-35b-a3b-4bit',
+  maxContext: 16384, // 16K default
+  maxTokens: 8192, // Linked: half of maxContext
+  temperature: 0.7, // 官方非思考推荐 0.7（思考模式 1.0）
+  topP: 0.8, // 官方非思考推荐 0.8（思考模式 0.95）
   topK: 20, // 官方推荐 20
   minP: 0.0, // 官方推荐 0.0
-  presencePenalty: 1.5, // 官方推荐 1.5
+  presencePenalty: 1.5, // 官方非思考推荐 1.5（思考模式 0.0）
   repetitionPenalty: 1.0, // 官方推荐 1.0
-  reasoningEffort: 'low', // 本地运行默认 low，兼顾质量与生成耗时
+  reasoningEffort: 'low',
   seed: undefined,
   stopStrings: [],
-  systemPrompt: '', // 官方推荐置空
+  systemPrompt: '',
 };
 
 /** Maple MLX 默认配置（与 mlx_lm.server 默认参数一致） */
@@ -164,32 +164,34 @@ export function buildTranslatorGatewayPayload(clipboardQuickTranslate: boolean =
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  apiProvider: 'ttf',
+  apiProvider: 'qwen-qa',
   ttfConfig: { ...DEFAULT_TTF_CONFIG },
-  mferenceConfig: { ...DEFAULT_MFERENCE_CONFIG },
+  watershedConfig: { ...DEFAULT_WATERSHED_CONFIG },
   mapleConfig: { ...DEFAULT_MAPLE_CONFIG },
   qwenQaConfig: { ...DEFAULT_QWEN_QA_CONFIG },
   localConfig: { ...DEFAULT_LOCAL_CONFIG },
   deepseekConfig: { ...DEFAULT_DEEPSEEK_CONFIG },
 
-  // 活跃状态扁平字段（默认与 TTF 引擎一致）
-  apiPort: DEFAULT_TTF_CONFIG.apiPort,
-  apiBaseUrl: DEFAULT_TTF_CONFIG.apiBaseUrl,
-  modelId: DEFAULT_TTF_CONFIG.modelId,
+  // 活跃状态扁平字段（默认与 Qwen 3.5 9B 引擎一致）
+  apiPort: DEFAULT_QWEN_QA_CONFIG.apiPort,
+  apiBaseUrl: DEFAULT_QWEN_QA_CONFIG.apiBaseUrl,
+  modelId: DEFAULT_QWEN_QA_CONFIG.modelId,
   deepseekApiKey: DEFAULT_DEEPSEEK_CONFIG.apiKey,
   deepseekModelId: DEFAULT_DEEPSEEK_CONFIG.modelId,
   deepseekBaseUrl: DEFAULT_DEEPSEEK_CONFIG.baseUrl,
-  maxContext: DEFAULT_TTF_CONFIG.maxContext,
+  maxContext: DEFAULT_QWEN_QA_CONFIG.maxContext,
   enableThinking: false, // Default OFF
-  reasoningEffort: 'high',
-  temperature: DEFAULT_TTF_CONFIG.temperature,
-  topP: DEFAULT_TTF_CONFIG.topP,
-  topK: DEFAULT_TTF_CONFIG.topK,
-  repetitionPenalty: DEFAULT_TTF_CONFIG.repetitionPenalty,
-  maxTokens: DEFAULT_TTF_CONFIG.maxTokens,
+  reasoningEffort: 'default',
+  temperature: DEFAULT_QWEN_QA_CONFIG.temperature,
+  topP: DEFAULT_QWEN_QA_CONFIG.topP,
+  topK: DEFAULT_QWEN_QA_CONFIG.topK,
+  minP: DEFAULT_QWEN_QA_CONFIG.minP,
+  presencePenalty: DEFAULT_QWEN_QA_CONFIG.presencePenalty,
+  repetitionPenalty: DEFAULT_QWEN_QA_CONFIG.repetitionPenalty,
+  maxTokens: DEFAULT_QWEN_QA_CONFIG.maxTokens,
   seed: undefined,
   stopStrings: [],
-  systemPrompt: DEFAULT_TTF_CONFIG.systemPrompt,
+  systemPrompt: DEFAULT_QWEN_QA_CONFIG.systemPrompt,
   language: 'system',
   theme: 'system',
   enableWikiSearch: false, // Default OFF
@@ -215,11 +217,11 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     return { ...DEFAULT_SETTINGS };
   }
 
-  // 确定 provider（历史 custom/local 自动平滑回退为 ttf）
-  let provider: ApiProvider = parsed?.apiProvider || 'ttf';
+  // 确定 provider（默认 qwen-qa）
+  let provider: ApiProvider = parsed?.apiProvider || 'qwen-qa';
   if (provider === 'local') provider = 'ttf';
-  if (!['ttf', 'mference', 'maple', 'qwen-qa', 'deepseek'].includes(provider)) {
-    provider = 'ttf';
+  if (!['ttf', 'watershed', 'maple', 'qwen-qa', 'deepseek'].includes(provider)) {
+    provider = 'qwen-qa';
   }
 
   // 历史事故自愈（2026-11）：第 4 引擎刚上线时 saveSettings 的白名单漏了 'qwen-qa'，
@@ -273,48 +275,48 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     }
   }
 
-  // 2. Mference 配置
-  const rawMference = parsed?.mferenceConfig || {};
-  const mferenceMaxContext = Number(
-    rawMference.maxContext ||
-      (provider === 'mference' ? parsed.maxContext : undefined) ||
-      DEFAULT_MFERENCE_CONFIG.maxContext
+  // 2. Watershed (Qwen4-35B-A3B) 配置
+  const rawWatershed = parsed?.watershedConfig || {};
+  const watershedMaxContext = Number(
+    rawWatershed.maxContext ||
+      (provider === 'watershed' ? parsed.maxContext : undefined) ||
+      DEFAULT_WATERSHED_CONFIG.maxContext
   );
-  const mferenceConfig: MferenceProviderConfig = {
-    ...DEFAULT_MFERENCE_CONFIG,
-    ...rawMference,
+  const watershedConfig: WatershedProviderConfig = {
+    ...DEFAULT_WATERSHED_CONFIG,
+    ...rawWatershed,
     apiPort:
-      rawMference.apiPort ||
-      (parsed.apiPort === 1241 ? 1241 : DEFAULT_MFERENCE_CONFIG.apiPort),
-    apiBaseUrl: rawMference.apiBaseUrl ?? DEFAULT_MFERENCE_CONFIG.apiBaseUrl,
+      rawWatershed.apiPort ||
+      (parsed.apiPort === 1244 ? 1244 : DEFAULT_WATERSHED_CONFIG.apiPort),
+    apiBaseUrl: rawWatershed.apiBaseUrl ?? DEFAULT_WATERSHED_CONFIG.apiBaseUrl,
     modelId:
-      rawMference.modelId ||
-      (provider === 'mference' ? parsed.modelId : undefined) ||
-      DEFAULT_MFERENCE_CONFIG.modelId,
-    maxContext: mferenceMaxContext,
-    maxTokens: Math.floor(mferenceMaxContext / 2),
+      rawWatershed.modelId ||
+      (provider === 'watershed' ? parsed.modelId : undefined) ||
+      DEFAULT_WATERSHED_CONFIG.modelId,
+    maxContext: watershedMaxContext,
+    maxTokens: Math.floor(watershedMaxContext / 2),
     temperature:
-      rawMference.temperature !== undefined
-        ? Number(rawMference.temperature)
-        : DEFAULT_MFERENCE_CONFIG.temperature,
-    topP: rawMference.topP !== undefined ? Number(rawMference.topP) : DEFAULT_MFERENCE_CONFIG.topP,
-    topK: rawMference.topK !== undefined ? Number(rawMference.topK) : DEFAULT_MFERENCE_CONFIG.topK,
-    minP: rawMference.minP !== undefined ? Number(rawMference.minP) : DEFAULT_MFERENCE_CONFIG.minP,
+      rawWatershed.temperature !== undefined
+        ? Number(rawWatershed.temperature)
+        : DEFAULT_WATERSHED_CONFIG.temperature,
+    topP: rawWatershed.topP !== undefined ? Number(rawWatershed.topP) : DEFAULT_WATERSHED_CONFIG.topP,
+    topK: rawWatershed.topK !== undefined ? Number(rawWatershed.topK) : DEFAULT_WATERSHED_CONFIG.topK,
+    minP: rawWatershed.minP !== undefined ? Number(rawWatershed.minP) : DEFAULT_WATERSHED_CONFIG.minP,
     presencePenalty:
-      rawMference.presencePenalty !== undefined
-        ? Number(rawMference.presencePenalty)
-        : DEFAULT_MFERENCE_CONFIG.presencePenalty,
+      rawWatershed.presencePenalty !== undefined
+        ? Number(rawWatershed.presencePenalty)
+        : DEFAULT_WATERSHED_CONFIG.presencePenalty,
     repetitionPenalty:
-      rawMference.repetitionPenalty !== undefined
-        ? Number(rawMference.repetitionPenalty)
-        : DEFAULT_MFERENCE_CONFIG.repetitionPenalty,
-    reasoningEffort: rawMference.reasoningEffort || 'low',
-    seed: rawMference.seed !== undefined ? Number(rawMference.seed) : undefined,
-    stopStrings: Array.isArray(rawMference.stopStrings) ? rawMference.stopStrings : [],
+      rawWatershed.repetitionPenalty !== undefined
+        ? Number(rawWatershed.repetitionPenalty)
+        : DEFAULT_WATERSHED_CONFIG.repetitionPenalty,
+    reasoningEffort: rawWatershed.reasoningEffort || 'low',
+    seed: rawWatershed.seed !== undefined ? Number(rawWatershed.seed) : undefined,
+    stopStrings: Array.isArray(rawWatershed.stopStrings) ? rawWatershed.stopStrings : [],
     systemPrompt:
-      rawMference.systemPrompt !== undefined
-        ? rawMference.systemPrompt
-        : DEFAULT_MFERENCE_CONFIG.systemPrompt,
+      rawWatershed.systemPrompt !== undefined
+        ? rawWatershed.systemPrompt
+        : DEFAULT_WATERSHED_CONFIG.systemPrompt,
   };
 
   // 2.5 Maple MLX 配置
@@ -461,27 +463,27 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
   let activeMinP: number | undefined = undefined;
   let activePresencePenalty: number | undefined = undefined;
   let activeRepPenalty: number | undefined = ttfConfig.repetitionPenalty;
-  let activeReasoning = ttfConfig.reasoningEffort || 'default';
+  let activeReasoning: AppSettings['reasoningEffort'] = ttfConfig.reasoningEffort || 'default';
   let activeSeed: number | undefined = ttfConfig.seed;
   let activeStopStrings = ttfConfig.stopStrings;
   let activeSystemPrompt = ttfConfig.systemPrompt;
 
-  if (provider === 'mference') {
-    activePort = mferenceConfig.apiPort;
+  if (provider === 'watershed') {
+    activePort = watershedConfig.apiPort;
     activeBaseUrl = '';
-    activeModel = mferenceConfig.modelId;
-    activeMaxContext = mferenceConfig.maxContext;
-    activeMaxTokens = mferenceConfig.maxTokens;
-    activeTemp = mferenceConfig.temperature;
-    activeTopP = mferenceConfig.topP;
-    activeTopK = mferenceConfig.topK;
-    activeMinP = mferenceConfig.minP;
-    activePresencePenalty = mferenceConfig.presencePenalty;
-    activeRepPenalty = mferenceConfig.repetitionPenalty;
-    activeReasoning = mferenceConfig.reasoningEffort || 'low';
-    activeSeed = mferenceConfig.seed;
-    activeStopStrings = mferenceConfig.stopStrings || [];
-    activeSystemPrompt = mferenceConfig.systemPrompt;
+    activeModel = watershedConfig.modelId;
+    activeMaxContext = watershedConfig.maxContext;
+    activeMaxTokens = watershedConfig.maxTokens;
+    activeTemp = watershedConfig.temperature;
+    activeTopP = watershedConfig.topP;
+    activeTopK = watershedConfig.topK;
+    activeMinP = watershedConfig.minP;
+    activePresencePenalty = watershedConfig.presencePenalty;
+    activeRepPenalty = watershedConfig.repetitionPenalty;
+    activeReasoning = watershedConfig.reasoningEffort || 'low';
+    activeSeed = watershedConfig.seed;
+    activeStopStrings = watershedConfig.stopStrings || [];
+    activeSystemPrompt = watershedConfig.systemPrompt;
   } else if (provider === 'maple') {
     activePort = mapleConfig.apiPort;
     activeBaseUrl = '';
@@ -536,7 +538,7 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     ...parsed,
     apiProvider: provider,
     ttfConfig,
-    mferenceConfig,
+    watershedConfig,
     mapleConfig,
     qwenQaConfig,
     deepseekConfig,
@@ -643,19 +645,15 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings): void {
   try {
-    let provider: ApiProvider = settings.apiProvider || 'ttf';
+    let provider: ApiProvider = settings.apiProvider || 'qwen-qa';
     if (provider === 'local') provider = 'ttf';
-    // 这份白名单必须与 normalizeSettingsObject 里的保持一致：
-    // 少一个 'maple' 就会出现「Chat Model 选了 Maple，保存后被打回 ttf，
-    // 同时把 Maple 的端口/模型写进 TTF 配置」——之前那串污染就是这个原因。
-    if (!['ttf', 'mference', 'maple', 'qwen-qa', 'deepseek'].includes(provider)) {
-      provider = 'ttf';
+    if (!['ttf', 'watershed', 'maple', 'qwen-qa', 'deepseek'].includes(provider)) {
+      provider = 'qwen-qa';
     }
 
     // 1. 读取内存中的当前配置作为基准，完全独立于 WebKit localStorage
     const existing: Partial<AppSettings> = memoryCachedSettings || {};
     const existingTtf = existing.ttfConfig || existing.localConfig || {};
-    const existingMference = existing.mferenceConfig || {};
     const existingDs = existing.deepseekConfig || {};
 
     const incomingKey =
@@ -675,10 +673,11 @@ export function saveSettings(settings: AppSettings): void {
       ...(settings.ttfConfig || {}),
     };
 
-    const mferenceConfig: MferenceProviderConfig = {
-      ...DEFAULT_MFERENCE_CONFIG,
-      ...existingMference,
-      ...(settings.mferenceConfig || {}),
+    const existingWatershed = existing.watershedConfig || {};
+    const watershedConfig: WatershedProviderConfig = {
+      ...DEFAULT_WATERSHED_CONFIG,
+      ...existingWatershed,
+      ...(settings.watershedConfig || {}),
     };
 
     const existingMaple = existing.mapleConfig || {};
@@ -722,24 +721,24 @@ export function saveSettings(settings: AppSettings): void {
       if (settings.seed !== undefined) ttfConfig.seed = settings.seed;
       if (Array.isArray(settings.stopStrings)) ttfConfig.stopStrings = settings.stopStrings;
       if (settings.systemPrompt !== undefined) ttfConfig.systemPrompt = settings.systemPrompt;
-    } else if (provider === 'mference') {
-      if (settings.apiPort !== undefined) mferenceConfig.apiPort = settings.apiPort;
-      if (settings.apiBaseUrl !== undefined) mferenceConfig.apiBaseUrl = settings.apiBaseUrl;
-      if (settings.modelId !== undefined) mferenceConfig.modelId = settings.modelId;
+    } else if (provider === 'watershed') {
+      if (settings.apiPort !== undefined) watershedConfig.apiPort = settings.apiPort;
+      if (settings.apiBaseUrl !== undefined) watershedConfig.apiBaseUrl = settings.apiBaseUrl;
+      if (settings.modelId !== undefined) watershedConfig.modelId = settings.modelId;
       if (settings.maxContext !== undefined) {
-        mferenceConfig.maxContext = settings.maxContext;
-        mferenceConfig.maxTokens = Math.floor(settings.maxContext / 2);
+        watershedConfig.maxContext = settings.maxContext;
+        watershedConfig.maxTokens = Math.floor(settings.maxContext / 2);
       }
-      if (settings.temperature !== undefined) mferenceConfig.temperature = settings.temperature;
-      if (settings.topP !== undefined) mferenceConfig.topP = settings.topP;
-      if (settings.topK !== undefined) mferenceConfig.topK = settings.topK;
-      if (settings.minP !== undefined) mferenceConfig.minP = settings.minP;
-      if (settings.presencePenalty !== undefined) mferenceConfig.presencePenalty = settings.presencePenalty;
-      if (settings.repetitionPenalty !== undefined) mferenceConfig.repetitionPenalty = settings.repetitionPenalty;
-      if (settings.reasoningEffort !== undefined) mferenceConfig.reasoningEffort = settings.reasoningEffort as any;
-      if (settings.seed !== undefined) mferenceConfig.seed = settings.seed;
-      if (Array.isArray(settings.stopStrings)) mferenceConfig.stopStrings = settings.stopStrings;
-      if (settings.systemPrompt !== undefined) mferenceConfig.systemPrompt = settings.systemPrompt;
+      if (settings.temperature !== undefined) watershedConfig.temperature = settings.temperature;
+      if (settings.topP !== undefined) watershedConfig.topP = settings.topP;
+      if (settings.topK !== undefined) watershedConfig.topK = settings.topK;
+      if (settings.minP !== undefined) watershedConfig.minP = settings.minP;
+      if (settings.presencePenalty !== undefined) watershedConfig.presencePenalty = settings.presencePenalty;
+      if (settings.repetitionPenalty !== undefined) watershedConfig.repetitionPenalty = settings.repetitionPenalty;
+      if (settings.reasoningEffort !== undefined) watershedConfig.reasoningEffort = settings.reasoningEffort as any;
+      if (settings.seed !== undefined) watershedConfig.seed = settings.seed;
+      if (Array.isArray(settings.stopStrings)) watershedConfig.stopStrings = settings.stopStrings;
+      if (settings.systemPrompt !== undefined) watershedConfig.systemPrompt = settings.systemPrompt;
     } else if (provider === 'maple') {
       if (settings.apiPort !== undefined) mapleConfig.apiPort = settings.apiPort;
       if (settings.apiBaseUrl !== undefined) mapleConfig.apiBaseUrl = settings.apiBaseUrl;
@@ -793,7 +792,7 @@ export function saveSettings(settings: AppSettings): void {
       ...settings,
       apiProvider: provider,
       ttfConfig,
-      mferenceConfig,
+      watershedConfig,
       mapleConfig,
       qwenQaConfig,
       deepseekConfig,

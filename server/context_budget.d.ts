@@ -1,4 +1,4 @@
-export type CalibrationProvider = 'ttf' | 'mference' | 'maple' | 'qwen-qa' | 'deepseek';
+export type CalibrationProvider = 'ttf' | 'watershed' | 'maple' | 'qwen-qa' | 'deepseek';
 
 export const CALIBRATION_PROVIDERS: readonly CalibrationProvider[];
 

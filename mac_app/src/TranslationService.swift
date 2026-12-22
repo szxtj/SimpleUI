@@ -117,9 +117,7 @@ public struct TranslationService: TranslationServiceProtocol {
             body["thinking"] = ["type": "disabled"]
         } else {
             body["chat_template_kwargs"] = ["enable_thinking": true]
-            if provider == "mference" {
-                body["reasoning_effort"] = (reasoningEffort == "high" || reasoningEffort == "max") ? "xhigh" : reasoningEffort
-            } else if provider == "ttf" {
+            if provider == "ttf" {
                 body["reasoning_effort"] = "default"
             } else {
                 body["reasoning_effort"] = reasoningEffort

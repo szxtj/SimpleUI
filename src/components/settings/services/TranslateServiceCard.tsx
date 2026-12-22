@@ -155,14 +155,14 @@ export const TranslateServiceCard: React.FC<TranslateServiceCardProps> = ({
   const detailState = detail ? deriveServiceState({ status: detail.status }) : 'offline';
   const detailModelLabel =
     detail?.engine === 'deepseek'
-      ? `DeepSeek API · ${detail.modelId || 'deepseek-flash'}`
-      : detail?.engine === 'mference'
-      ? 'Mference · Qwen 3.6 35B-A3B'
+      ? `DeepSeek · ${detail.modelId || 'deepseek-flash'}`
+      : detail?.engine === 'watershed'
+      ? 'Qwen4 35B-A3B · Watershed'
       : detail?.engine === 'maple-mlx'
-      ? 'Maple MLX · 20B-A1B'
+      ? 'Maple 20B-A1B'
       : detail?.engine === 'qwen-qa'
       ? 'Qwen 3.5 9B'
-      : 'TurboFieldfare · Gemma 4 26B';
+      : 'Gemma 4 26B-A4B · TurboFieldfare';
 
   return (
     <ServiceCard>

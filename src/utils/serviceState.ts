@@ -137,6 +137,7 @@ export const SERVICE_STATE_COMPACT_DOT_CLASS: Record<ServiceState, string> = {
 /** 主界面与小窗口顶栏聊天模型圆点的简洁提示文案 */
 export function formatCompactModelTooltip(state: ServiceState, t: Translate): string {
   if (state === 'online') return t('serviceReady');
+  if (state === 'standby') return t('statusStandby');
   if (state === 'starting') return t('statusStarting');
   return t('serviceNotReady');
 }

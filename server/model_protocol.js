@@ -11,13 +11,14 @@ export function normalizeProtocolTarget(providerOrEngine) {
   if (raw === 'deepseek') return 'deepseek';
   if (raw === 'qwen-qa') return 'qwen-qa';
   if (raw === 'maple' || raw === 'maple-mlx') return 'maple';
-  if (raw === 'mference') return 'mference';
-  return 'ttf';
+  if (raw === 'watershed') return 'watershed';
+  if (raw === 'ttf' || raw === 'turbo-fieldfare') return 'ttf';
+  return 'qwen-qa';
 }
 
 export const DEFAULT_WIRE_MODELS = {
   ttf: 'gemma-4-26b-a4b-it',
-  mference: 'qwen3.6-35b-a3b',
+  watershed: 'qwen4-35b-a3b-4bit',
   maple: 'default_model',
   'qwen-qa': 'Qwen3.5-9B-MLX-4bit',
   deepseek: 'deepseek-flash',
@@ -51,7 +52,7 @@ export function resolveWireModel(providerOrEngine, requestedModelId = '', ttfSer
 export function applyThinkingProtocol(
   payload,
   providerOrEngine,
-  { enabled = false, reasoningEffort = undefined, isMference = false } = {}
+  { enabled = false, reasoningEffort = undefined } = {}
 ) {
   const target = normalizeProtocolTarget(providerOrEngine);
 
@@ -78,12 +79,16 @@ export function applyThinkingProtocol(
     return payload;
   }
 
-  const mferenceMode = target === 'mference' || Boolean(isMference);
+  const watershedMode = target === 'watershed';
   if (enabled) {
     payload.chat_template_kwargs = { enable_thinking: true };
-    if (mferenceMode) {
+    if (watershedMode) {
       payload.reasoning_effort =
-        reasoningEffort === 'low' || reasoningEffort === 'medium' ? reasoningEffort : 'xhigh';
+        reasoningEffort === 'low' || reasoningEffort === 'high' || reasoningEffort === 'xhigh'
+          ? reasoningEffort
+          : reasoningEffort === 'medium'
+          ? 'high'
+          : 'low';
     } else {
       payload.reasoning_effort = reasoningEffort || 'high';
     }

@@ -1156,12 +1156,32 @@ class SessionService {
           model: resolveWireModel(settings.apiProvider, settings.modelId, ttfService),
         };
 
-    // 本地模型按需唤醒（2A/1B）：首条消息时透明拉起处于 standby 的引擎；
-    // 托管引擎（maple-mlx / qwen-qa）在整轮 RAG 规划 + 流式生成期间锁住闲置释放计时器。
+    // 本地模型按需唤醒：严格只启动 settings.apiProvider 对应的引擎，绝不静默回退到其他引擎
     const localEngine =
       !isDeepSeek && !(settings.apiBaseUrl && settings.apiBaseUrl.trim().startsWith('http'))
-        ? PROVIDER_TO_ENGINE[settings.apiProvider] || ttfService.getActiveEngine()
+        ? PROVIDER_TO_ENGINE[settings.apiProvider] || null
         : null;
+
+    if (isDeepSeek && !settings.deepseekApiKey?.trim()) {
+      this.activeTurns.delete(sessionId);
+      const tEnd = Date.now();
+      const closedStages = stages.map((st) =>
+        st.endedAt === undefined ? { ...st, endedAt: tEnd, durationMs: Math.max(0, tEnd - st.startedAt) } : st
+      );
+      const errText =
+        lang === 'en'
+          ? 'DeepSeek API Key is not configured. Please add it in Settings → Chat Model.'
+          : '尚未配置 DeepSeek API Key，请前往「设置 → 聊天模型」填写后使用。';
+      let finalMsg = null;
+      this.updateMessageInSession(sessionId, assistantMessageId, (m) => {
+        finalMsg = { ...m, isThinking: false, pending: false, stages: closedStages, error: errText };
+        delete finalMsg.stage;
+        return finalMsg;
+      });
+      this.flushSync();
+      this.broadcast('turn-finished', { sessionId, messageId: assistantMessageId, message: finalMsg });
+      return;
+    }
 
     if (localEngine) {
       const ensureRes = await ttfService.ensureRunning(localEngine);
@@ -1175,7 +1195,15 @@ class SessionService {
             : st
         );
         const errText =
-          lang === 'en'
+          ensureRes.error === 'model_missing'
+            ? lang === 'en'
+              ? `Model weights for (${localEngine}) are not downloaded yet. Please download them in Settings → Chat Model.`
+              : `当前模型（${localEngine}）尚未下载，请前往「设置 → 聊天模型」下载后使用。`
+            : ensureRes.error === 'external_not_ready'
+            ? lang === 'en'
+              ? `External model directory or weights for (${localEngine}) are not ready. Please check your drive mount and Settings → Chat Model.`
+              : `当前外置模型（${localEngine}）目录或权重未就绪，请检查硬盘是否已挂载及「设置 → 聊天模型」路径。`
+            : lang === 'en'
             ? `Failed to start local chat model (${localEngine}): ${ensureRes.error}. Please check its status in Settings → Chat Model.`
             : `本地聊天模型（${localEngine}）启动失败：${ensureRes.error}。请前往「设置 → 聊天模型」检查资源与状态。`;
         let finalMsg = null;
@@ -1528,7 +1556,11 @@ class SessionService {
     };
 
     if (isDeepSeek && !settings.deepseekApiKey?.trim()) {
-      failTurn('请在设置中配置 DeepSeek API Key');
+      failTurn(
+        lang === 'en'
+          ? 'DeepSeek API Key is not configured. Please add it in Settings → Chat Model.'
+          : '尚未配置 DeepSeek API Key，请前往「设置 → 聊天模型」填写后使用。'
+      );
       return;
     }
 
@@ -1541,12 +1573,11 @@ class SessionService {
       });
     }
 
-    // maple / mference 无视觉能力（与 src/utils/providerCapabilities.ts 的
-    // VISION_UNSUPPORTED 同一份名单；qwen-qa 已改用 mlx-vlm，视觉塔在跑，支持图片）：
-    // 就算前端漏拦（比如切引擎前草稿里已经贴了图），也在这里按纯文本处理，
-    // 而不是把 image_url 发给纯文本引擎让整个回合报错。
+    // maple / watershed 无视觉能力（与 src/utils/providerCapabilities.ts 的
+    // VISION_UNSUPPORTED 同一份名单；qwen-qa 使用 mlx-vlm，视觉塔在跑，支持图片）
     const visionUnsupported =
-      settings.apiProvider === 'maple' || settings.apiProvider === 'mference';
+      settings.apiProvider === 'maple' ||
+      settings.apiProvider === 'watershed';
 
     for (const msg of wireMessages) {
       if (msg.role === 'user') {
@@ -1610,15 +1641,9 @@ class SessionService {
         max_tokens: settings.maxTokens,
       };
 
-      const isMference =
-        settings.apiProvider === 'mference' ||
-        settings.apiPort === 1241 ||
-        (typeof settings.modelId === 'string' && settings.modelId.toLowerCase().includes('qwen'));
-
       applyThinkingProtocol(payload, settings.apiProvider, {
         enabled: Boolean(settings.enableThinking),
         reasoningEffort: settings.reasoningEffort,
-        isMference,
       });
 
       if (settings.seed !== undefined && settings.seed !== null && !Number.isNaN(Number(settings.seed))) {
@@ -1665,6 +1690,9 @@ class SessionService {
         : ttfService?.config?.port || 1235;
       const targetPort = settings.apiPort || defaultPort;
       endpoint = `http://127.0.0.1:${targetPort}/v1/chat/completions`;
+      if (ttfService?.authHeadersForPort) {
+        Object.assign(headers, ttfService.authHeadersForPort(targetPort));
+      }
       noteChatForward();
     }
 

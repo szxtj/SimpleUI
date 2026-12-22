@@ -59,6 +59,16 @@ function proxyRequest(req, res, targetUrl) {
       headers,
     };
 
+    if (
+      (urlObj.hostname === '127.0.0.1' || urlObj.hostname === 'localhost') &&
+      ttfService?.authHeadersForPort
+    ) {
+      const extraAuth = ttfService.authHeadersForPort(Number(options.port));
+      for (const [k, v] of Object.entries(extraAuth)) {
+        headers[k.toLowerCase()] = v;
+      }
+    }
+
     let completed = false;
     let upstreamRes = null;
 
@@ -363,8 +373,8 @@ const server = http.createServer((req, res) => {
         model: {
           state: model ? deriveServiceState({ status: model.status }) : 'offline',
           port: model?.activeProvider === 'deepseek' ? null : formatPort(model?.port),
-          activeEngine: model?.activeEngine || 'turbo-fieldfare',
-          activeProvider: model?.activeProvider || 'ttf',
+          activeEngine: model?.activeEngine || 'qwen-qa',
+          activeProvider: model?.activeProvider || 'qwen-qa',
         },
         asr: {
           state: asr

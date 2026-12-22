@@ -4,12 +4,12 @@
  * 保证两端的 token 估算、视觉过滤、裁剪阈值与校准行为 100% 一致。
  */
 
-export const CALIBRATION_PROVIDERS = ['ttf', 'mference', 'maple', 'qwen-qa', 'deepseek'];
+export const CALIBRATION_PROVIDERS = ['ttf', 'watershed', 'maple', 'qwen-qa', 'deepseek'];
 
 export function createDefaultCalibrationFactors() {
   return {
     ttf: 1.0,
-    mference: 1.0,
+    watershed: 1.0,
     maple: 1.0,
     'qwen-qa': 1.0,
     deepseek: 1.0,
@@ -19,10 +19,11 @@ export function createDefaultCalibrationFactors() {
 export function normalizeBudgetProvider(provider) {
   const raw = String(provider || '').toLowerCase();
   if (raw === 'deepseek') return 'deepseek';
-  if (raw === 'mference') return 'mference';
+  if (raw === 'watershed') return 'watershed';
   if (raw === 'qwen-qa') return 'qwen-qa';
   if (raw === 'maple' || raw === 'maple-mlx') return 'maple';
-  return 'ttf';
+  if (raw === 'ttf' || raw === 'turbo-fieldfare') return 'ttf';
+  return 'qwen-qa';
 }
 
 /** 与 src/utils/providerCapabilities.ts 及 session_service 视觉拦截名单保持一致 */
@@ -88,8 +89,8 @@ export function estimateTextTokens(text, provider = 'ttf') {
     // DeepSeek 100K Byte-level BPE
     return Math.max(1, Math.ceil(cjkCount * 0.6) + Math.ceil(nonCjkLength / 3.5));
   }
-  if (p === 'mference' || p === 'qwen-qa') {
-    // Qwen 3.5 / 3.6 152K+ BPE
+  if (p === 'watershed' || p === 'qwen-qa') {
+    // Qwen 3.5 / 4 152K+ Byte-level BPE
     return Math.max(1, Math.ceil(cjkCount * 0.62) + Math.ceil(nonCjkLength / 3.6));
   }
   if (p === 'maple') {

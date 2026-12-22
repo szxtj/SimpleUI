@@ -509,7 +509,7 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
                 setSettings((prev) => {
                   const p = prev.apiProvider;
                   const updated: AppSettings = { ...prev, modelId: activeModel };
-                  if (p === 'mference' && prev.mferenceConfig) updated.mferenceConfig = { ...prev.mferenceConfig, modelId: activeModel };
+                  if (p === 'watershed' && prev.watershedConfig) updated.watershedConfig = { ...prev.watershedConfig, modelId: activeModel };
                   else if (p === 'maple' && prev.mapleConfig) updated.mapleConfig = { ...prev.mapleConfig, modelId: activeModel };
                   else if (p === 'qwen-qa' && prev.qwenQaConfig) updated.qwenQaConfig = { ...prev.qwenQaConfig, modelId: activeModel };
                   else updated.ttfConfig = { ...(prev.ttfConfig || prev.localConfig || DEFAULT_LOCAL_CONFIG), modelId: activeModel };
@@ -798,7 +798,7 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
             } else {
               const p = settings.apiProvider;
               const updated: AppSettings = { ...settings, modelId: m };
-              if (p === 'mference' && settings.mferenceConfig) updated.mferenceConfig = { ...settings.mferenceConfig, modelId: m };
+              if (p === 'watershed' && settings.watershedConfig) updated.watershedConfig = { ...settings.watershedConfig, modelId: m };
               else if (p === 'maple' && settings.mapleConfig) updated.mapleConfig = { ...settings.mapleConfig, modelId: m };
               else if (p === 'qwen-qa' && settings.qwenQaConfig) updated.qwenQaConfig = { ...settings.qwenQaConfig, modelId: m };
               else updated.ttfConfig = { ...(settings.ttfConfig || settings.localConfig || DEFAULT_LOCAL_CONFIG), modelId: m };

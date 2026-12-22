@@ -68,6 +68,8 @@ const FONT_CONFIG: Record<
 
 export const SubtitleOverlay: React.FC = () => {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [isRunning, setIsRunning] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [allReady, setAllReady] = useState(true);
@@ -147,7 +149,7 @@ export const SubtitleOverlay: React.FC = () => {
     };
 
     (window as any).onSubtitleFatalError = (payload: SubtitleFatalError) => {
-      setFatalError(payload || { stage: 'native', code: 'UNKNOWN', message: '字幕链路错误' });
+      setFatalError(payload || { stage: 'native', code: 'UNKNOWN', message: tRef.current('subtitleErrorPipeline') });
       setIsRunning(false);
       setModelsLoaded(false);
     };
@@ -274,7 +276,7 @@ export const SubtitleOverlay: React.FC = () => {
       try {
         applyStatus(JSON.parse(e.data));
       } catch {
-        setFatalError({ stage: 'stream', code: 'BAD_STATUS', message: '状态事件解析失败' });
+        setFatalError({ stage: 'stream', code: 'BAD_STATUS', message: tRef.current('subtitleErrorBadStatus') });
       }
     });
 
@@ -294,7 +296,7 @@ export const SubtitleOverlay: React.FC = () => {
           );
         }
       } catch {
-        setFatalError({ stage: 'stream', code: 'BAD_SNAPSHOT', message: '快照事件解析失败' });
+        setFatalError({ stage: 'stream', code: 'BAD_SNAPSHOT', message: tRef.current('subtitleErrorBadSnapshot') });
       }
     });
 
@@ -308,7 +310,7 @@ export const SubtitleOverlay: React.FC = () => {
           });
         }
       } catch {
-        setFatalError({ stage: 'stream', code: 'BAD_SOURCE_DELTA', message: '原文增量解析失败' });
+        setFatalError({ stage: 'stream', code: 'BAD_SOURCE_DELTA', message: tRef.current('subtitleErrorBadSourceDelta') });
       }
     });
 
@@ -317,7 +319,7 @@ export const SubtitleOverlay: React.FC = () => {
         const data = JSON.parse(e.data);
         const r = data.record;
         if (!r || !r.id) {
-          setFatalError({ stage: 'stream', code: 'BAD_COMMIT', message: '提交事件缺少 record' });
+          setFatalError({ stage: 'stream', code: 'BAD_COMMIT', message: tRef.current('subtitleErrorBadCommitMissing') });
           return;
         }
         const rec: SubtitleRecord = {
@@ -328,13 +330,13 @@ export const SubtitleOverlay: React.FC = () => {
         };
         setTargetRecords((prev) => {
           if (prev.some((x) => x.id === rec.id)) {
-            setFatalError({ stage: 'stream', code: 'DUPLICATE_COMMIT', message: `重复句子: ${rec.id}` });
+            setFatalError({ stage: 'stream', code: 'DUPLICATE_COMMIT', message: `${tRef.current('subtitleErrorDuplicateCommit')}: ${rec.id}` });
             return prev;
           }
           return [...prev.slice(-199), rec];
         });
       } catch {
-        setFatalError({ stage: 'stream', code: 'BAD_COMMIT', message: '提交事件解析失败' });
+        setFatalError({ stage: 'stream', code: 'BAD_COMMIT', message: tRef.current('subtitleErrorBadCommit') });
       }
     });
 
@@ -343,13 +345,13 @@ export const SubtitleOverlay: React.FC = () => {
         const data = JSON.parse(e.data);
         const r = data.record;
         if (!r || !r.id) {
-          setFatalError({ stage: 'stream', code: 'BAD_TRANSLATION', message: '翻译事件缺少 record' });
+          setFatalError({ stage: 'stream', code: 'BAD_TRANSLATION', message: tRef.current('subtitleErrorBadTranslationMissing') });
           return;
         }
         setTargetRecords((prev) => {
           const idx = prev.findIndex((x) => x.id === r.id);
           if (idx === -1) {
-            setFatalError({ stage: 'stream', code: 'UNKNOWN_RECORD', message: `未知句子: ${r.id}` });
+            setFatalError({ stage: 'stream', code: 'UNKNOWN_RECORD', message: `${tRef.current('subtitleErrorUnknownRecord')}: ${r.id}` });
             return prev;
           }
           const next = [...prev];
@@ -361,7 +363,7 @@ export const SubtitleOverlay: React.FC = () => {
           return next;
         });
       } catch {
-        setFatalError({ stage: 'stream', code: 'BAD_TRANSLATION', message: '翻译事件解析失败' });
+        setFatalError({ stage: 'stream', code: 'BAD_TRANSLATION', message: tRef.current('subtitleErrorBadTranslation') });
       }
     });
 
@@ -371,11 +373,11 @@ export const SubtitleOverlay: React.FC = () => {
         setFatalError({
           stage: String(data.stage || 'unknown'),
           code: String(data.code || 'UNKNOWN'),
-          message: String(data.message || '字幕链路错误'),
+          message: String(data.message || tRef.current('subtitleErrorPipeline')),
           detail: data.detail ?? null,
         });
       } catch {
-        setFatalError({ stage: 'stream', code: 'FATAL_EVENT_BAD', message: '致命错误事件解析失败' });
+        setFatalError({ stage: 'stream', code: 'FATAL_EVENT_BAD', message: tRef.current('subtitleErrorBadFatalEvent') });
       }
       setIsRunning(false);
       setModelsLoaded(false);
@@ -392,7 +394,7 @@ export const SubtitleOverlay: React.FC = () => {
       setFatalError({
         stage: 'stream',
         code: 'SSE_DISCONNECTED',
-        message: '字幕事件流已断开，已停止采集；请关闭字幕窗口后重试',
+        message: tRef.current('subtitleErrorSseDisconnected'),
       });
       setIsRunning(false);
       setModelsLoaded(false);
