@@ -233,7 +233,7 @@ How it works:
 - **Browser-style multi-tab side panel**: unified tab system for offline knowledge search, article reading, Markdown source inspection, and high-res image viewing; draggable pane width with real-time HUD dimensions and minimum-width protection, consistent across main and Spotlight windows.
 - **Virtualized turn window & Turn Rail**: measured virtualized window rendering (estimated and measured turn offsets, native mounting for short sessions, dynamic budget for long sessions) preventing scroll jank; right-side Turn Rail with hover previews, one-click jump, and drag navigation.
 - **High-res image viewer**: multi-image gallery navigation, smooth wheel/double-click zooming, drag-to-pan, original dimensions display, one-click copy, local download, and direct macOS Preview integration.
-- **Robust media lifecycle**: user images use content-addressed (SHA-256) disk storage strictly bound to explicit turn/session deletion; opening historical sessions automatically and smoothly scrolls to the latest turn.
+- **Robust media lifecycle & chat recycle bin**: user images use content-addressed (SHA-256) disk storage strictly bound to explicit turn/session deletion; deleted non-empty chats move to a separate recycle bin (`sessions_trash.json`) for **30 days** with automatic purge on launch, keeping linked images and TTS audio protected until permanently deleted, emptied, or expired. Restore, permanent delete, and empty controls live under Settings → Storage. Opening historical sessions smoothly scrolls to the latest turn.
 - **Rich rendering**: Markdown, KaTeX formulas, Mermaid diagrams, tables, code blocks (with inline sandboxed preview for HTML), image preview, and collapsible thinking.
 - **Standalone windows**:
   - **Folder quick search**: standalone local semantic / image-text retrieval window (list / grid result views, resumable indexing, pause / resume); the model loads when the window opens and unloads on close.
@@ -305,7 +305,7 @@ Builds the Swift native shell, frontend assets, and bundled runtimes, then insta
 - Subtitle models: download in Service Manager → Live Subtitles; the set includes R2T2, SaT, Index-Translate, and the tokenizer.
 - Model downloads use a **stage → commit** flow: files are written to `<model dir>/.incoming/<model>/` first and moved into place in one go only after everything is present and verified. The target directory therefore never contains half-finished files, and two concurrent downloads can never corrupt each other. Cancel clears the staging area; a failure keeps it for resuming later (leftovers older than 7 days are cleaned on the next download). A `.ready-*` marker is written once committed, as proof that the set was verified complete.
 - Quick Translate model: download in "Settings → Quick Translate" or directly reuse the Index-Translate-2B Q4_K_M weights (~1.22 GB) from Live Subtitles.
-- Model uninstall & storage cleanup: all user-downloaded models include a two-step inline uninstall button; "Settings → Storage & Media" provides unified storage accounting, stale staging cleanup, and orphan TTS audio GC.
+- Model uninstall, storage cleanup & recycle bin: all user-downloaded models include a two-step inline uninstall button; "Settings → Storage" provides unified storage accounting, stale staging cleanup, orphan TTS audio GC, and a **30-day** chat recycle bin (auto-purged on launch, with restore, permanent delete, and empty controls).
 - Offline wiki: select a local `.zim` file under Settings → Knowledge Base (stays `standby` when empty, stops automatically when cleared or missing).
 
 ---
@@ -327,7 +327,7 @@ SimpleUI/
 │   ├── idle_lifecycle.js Unified `IdleUnloadController` and `SingleflightRunner`
 │   ├── model_protocol.js Shared Chat Model wire-model and thinking protocol layer
 │   ├── context_budget.js Per-provider context budget, EMA calibration, and sliding-window/RAG truncation
-│   ├── storage_service.js Unified storage stats, staging measurement, and media/audio GC
+│   ├── storage_service.js Unified storage stats (including recycle bin), staging measurement, and media/audio GC
 │   ├── qwen_qa_server.sh  Qwen 3.5 9B engine launcher (mlx-vlm `:1243`, reuses TTS/OCR runtime)
 │   ├── qwen_qa_download.js  Qwen 3.5 9B weight downloader (HF manifest + resume)
 │   ├── wiki_service.js   Kiwix offline wiki facade and HTTP API (`:31236`, session-scoped stages)

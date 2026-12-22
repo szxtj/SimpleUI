@@ -30,7 +30,11 @@ const DATA_DIR =
   process.env.SIMPLEUI_DATA_DIR ||
   path.join(HOME, 'Library', 'Application Support', 'SimpleUI');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const TRASH_FILE = path.join(DATA_DIR, 'sessions_trash.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+
+export const TRASH_RETENTION_DAYS = 30;
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 const RECORDABLE_RAG_STAGES = ['planning', 'resolving', 'sense', 'fetching', 'routing'];
 
@@ -104,9 +108,12 @@ export function deriveSessionTitleFromMessages(messages, fallbackTitle = '新对
 class SessionService {
   constructor() {
     this.sessions = [];
+    this.trashSessions = [];
     this.mainSessionId = null;
     this.settings = null;
     this.calibrationFactors = createDefaultCalibrationFactors();
+    this.ttsCleanupHandler = null;
+    this.pendingPurgedMessageIds = [];
 
     /** @type {Map<string, { sessionId: string, messageId: string, abortController: AbortController, liveTokens: number }>} */
     this.activeTurns = new Map();
@@ -383,6 +390,150 @@ class SessionService {
       this.sessions = [initial];
       this.mainSessionId = initial.id;
     }
+
+    this.loadTrashFromDisk();
+    this.purgeExpiredTrash();
+  }
+
+  loadTrashFromDisk() {
+    if (!fs.existsSync(TRASH_FILE)) {
+      this.trashSessions = [];
+      return;
+    }
+    try {
+      const raw = fs.readFileSync(TRASH_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      const rawList = Array.isArray(parsed) ? parsed : (parsed?.items || []);
+      const activeIds = new Set(this.sessions.map((s) => s.id));
+      const seen = new Set();
+      const cleaned = [];
+      for (const item of rawList) {
+        if (!item || typeof item !== 'object' || !item.id) continue;
+        // 若异常中断导致同一 ID 同时存在于活跃与回收站，优先保留活跃会话
+        if (activeIds.has(item.id) || seen.has(item.id)) continue;
+        seen.add(item.id);
+        const [sanitized] = this.sanitizeLoadedSessions([item]);
+        cleaned.push({
+          ...sanitized,
+          deletedAt: typeof item.deletedAt === 'number' && Number.isFinite(item.deletedAt)
+            ? item.deletedAt
+            : Date.now(),
+        });
+      }
+      cleaned.sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+      this.trashSessions = cleaned;
+      if (cleaned.length !== rawList.length) {
+        this.flushTrashSync();
+      }
+    } catch (err) {
+      console.error('[SessionService] Corrupt sessions_trash.json, backing up and starting empty:', err);
+      try {
+        const backupPath = path.join(DATA_DIR, `sessions_trash.corrupt-${Date.now()}.json`);
+        fs.copyFileSync(TRASH_FILE, backupPath);
+      } catch {
+        // ignore backup error
+      }
+      this.trashSessions = [];
+    }
+  }
+
+  flushTrashSync() {
+    try {
+      const payload = {
+        version: 1,
+        items: this.trashSessions,
+      };
+      const tmpFile = `${TRASH_FILE}.tmp`;
+      fs.writeFileSync(tmpFile, JSON.stringify(payload), 'utf-8');
+      fs.renameSync(tmpFile, TRASH_FILE);
+    } catch (err) {
+      console.error('[SessionService] Failed to write sessions_trash.json:', err);
+    }
+  }
+
+  setTtsCleanupHandler(handler) {
+    this.ttsCleanupHandler = typeof handler === 'function' ? handler : null;
+    if (this.ttsCleanupHandler && this.pendingPurgedMessageIds.length > 0) {
+      const ids = this.pendingPurgedMessageIds;
+      this.pendingPurgedMessageIds = [];
+      try {
+        this.ttsCleanupHandler(ids);
+      } catch (err) {
+        console.warn('[SessionService] Pending TTS cleanup failed:', err);
+      }
+    }
+  }
+
+  _collectSessionMediaUrls(sessionsList) {
+    const urls = [];
+    const inlineMediaRe = /\/api\/media\/([a-zA-Z0-9_\-\.]+)/g;
+    for (const s of sessionsList) {
+      if (!Array.isArray(s?.messages)) continue;
+      for (const m of s.messages) {
+        if (Array.isArray(m?.images)) {
+          for (const img of m.images) {
+            if (img && typeof img === 'string') urls.push(img);
+          }
+        }
+        if (typeof m?.content === 'string' && m.content.includes('/api/media/')) {
+          inlineMediaRe.lastIndex = 0;
+          let match;
+          while ((match = inlineMediaRe.exec(m.content)) !== null) {
+            urls.push(match[1]);
+          }
+        }
+      }
+    }
+    return urls;
+  }
+
+  _collectSessionMessageIds(sessionsList) {
+    const ids = [];
+    for (const s of sessionsList) {
+      if (!Array.isArray(s?.messages)) continue;
+      for (const m of s.messages) {
+        if (m && typeof m.id === 'string' && m.id) ids.push(m.id);
+      }
+    }
+    return ids;
+  }
+
+  _cleanupPurgedAssets(purgedSessions) {
+    if (!Array.isArray(purgedSessions) || purgedSessions.length === 0) return;
+    const candidateImages = this._collectSessionMediaUrls(purgedSessions);
+    const messageIds = this._collectSessionMessageIds(purgedSessions);
+    this.cleanupUnreferencedMedia(candidateImages);
+    if (messageIds.length > 0) {
+      if (this.ttsCleanupHandler) {
+        try {
+          this.ttsCleanupHandler(messageIds);
+        } catch (err) {
+          console.warn('[SessionService] TTS cleanup failed:', err);
+        }
+      } else {
+        this.pendingPurgedMessageIds.push(...messageIds);
+      }
+    }
+  }
+
+  purgeExpiredTrash(now = Date.now()) {
+    if (this.trashSessions.length === 0) return 0;
+    const keep = [];
+    const expired = [];
+    for (const item of this.trashSessions) {
+      const deletedAt = typeof item.deletedAt === 'number' ? item.deletedAt : now;
+      if (now - deletedAt >= TRASH_RETENTION_MS) {
+        expired.push(item);
+      } else {
+        keep.push(item);
+      }
+    }
+    if (expired.length === 0) return 0;
+    this.trashSessions = keep;
+    this.flushTrashSync();
+    this._cleanupPurgedAssets(expired);
+    console.log(`[SessionService] Auto-purged ${expired.length} expired trashed session(s) (> ${TRASH_RETENTION_DAYS} days).`);
+    return expired.length;
   }
 
   scheduleSave() {
@@ -467,44 +618,107 @@ class SessionService {
   }
 
   /**
-   * Returns the authoritative set of all media filenames currently referenced across all sessions
-   * (both structured msg.images arrays and any /api/media/<name> links inside message content).
+   * Returns the authoritative set of all media filenames currently referenced across all
+   * active AND trashed sessions so manual GC never breaks recoverable chats.
    */
   getReferencedMediaFilenames() {
     const referenced = new Set();
-    const inlineMediaRe = /\/api\/media\/([a-zA-Z0-9_\-\.]+)/g;
-    for (const s of this.sessions) {
-      if (!Array.isArray(s.messages)) continue;
-      for (const m of s.messages) {
-        if (Array.isArray(m.images)) {
-          for (const imgUrl of m.images) {
-            const fname = mediaService.extractFilename(imgUrl);
-            if (fname) referenced.add(fname);
-          }
-        }
-        if (typeof m.content === 'string' && m.content.includes('/api/media/')) {
-          inlineMediaRe.lastIndex = 0;
-          let match;
-          while ((match = inlineMediaRe.exec(m.content)) !== null) {
-            const fname = mediaService.extractFilename(match[1]);
-            if (fname) referenced.add(fname);
-          }
-        }
-      }
+    for (const item of this._collectSessionMediaUrls([...this.sessions, ...this.trashSessions])) {
+      const fname = mediaService.extractFilename(item);
+      if (fname) referenced.add(fname);
     }
     return referenced;
   }
 
-  /** Returns all message IDs currently present across all sessions (for TTS orphan GC). */
+  /** Returns all message IDs currently present across active AND trashed sessions (for TTS orphan GC). */
   getAllMessageIds() {
-    const ids = new Set();
-    for (const s of this.sessions) {
-      if (!Array.isArray(s.messages)) continue;
-      for (const m of s.messages) {
-        if (m && typeof m.id === 'string' && m.id) ids.add(m.id);
+    return new Set(this._collectSessionMessageIds([...this.sessions, ...this.trashSessions]));
+  }
+
+  getTrashStats() {
+    let bytes = 0;
+    try {
+      if (fs.existsSync(TRASH_FILE)) {
+        const st = fs.statSync(TRASH_FILE);
+        bytes = st.isFile() ? st.size : 0;
       }
+    } catch {}
+    return {
+      count: this.trashSessions.length,
+      bytes,
+      retentionDays: TRASH_RETENTION_DAYS,
+    };
+  }
+
+  getTrashSummary() {
+    const now = Date.now();
+    return this.trashSessions.map((item) => {
+      const msgs = Array.isArray(item.messages) ? item.messages : [];
+      let imageCount = 0;
+      for (const m of msgs) {
+        if (Array.isArray(m?.images)) imageCount += m.images.length;
+      }
+      const deletedAt = typeof item.deletedAt === 'number' ? item.deletedAt : now;
+      const expiresAt = deletedAt + TRASH_RETENTION_MS;
+      const remainingDays = Math.max(0, Math.ceil((expiresAt - now) / (24 * 60 * 60 * 1000)));
+      return {
+        id: item.id,
+        title: item.title || '新对话',
+        messageCount: msgs.length,
+        imageCount,
+        deletedAt,
+        expiresAt,
+        remainingDays,
+        sizeBytes: Buffer.byteLength(JSON.stringify(item), 'utf8'),
+      };
+    });
+  }
+
+  restoreTrashSession(sessionId) {
+    const idx = this.trashSessions.findIndex((s) => s.id === sessionId);
+    if (idx === -1) return { ok: false, error: 'Trash item not found' };
+    const raw = this.trashSessions[idx];
+    const nextTrash = this.trashSessions.filter((s) => s.id !== sessionId);
+
+    const { deletedAt: _ignored, ...rest } = raw;
+    const [restored] = this.sanitizeLoadedSessions([rest]);
+    // 避免极少数中断导致的重复 ID
+    if (!this.sessions.some((s) => s.id === restored.id)) {
+      this.sessions.push(restored);
+      this.sessions.sort((a, b) => this.getSessionRecency(b) - this.getSessionRecency(a));
     }
-    return ids;
+
+    // 先落盘活跃会话，再移除回收站记录，确保崩溃不丢数据
+    this.flushSync();
+    this.trashSessions = nextTrash;
+    this.flushTrashSync();
+
+    this.broadcast('session-upserted', {
+      session: restored,
+      mainSessionId: this.mainSessionId,
+      selectInMain: false,
+    });
+    return { ok: true, session: restored, trash: this.getTrashSummary() };
+  }
+
+  permanentlyDeleteTrashItem(sessionId) {
+    const idx = this.trashSessions.findIndex((s) => s.id === sessionId);
+    if (idx === -1) return { ok: false, error: 'Trash item not found' };
+    const [removed] = this.trashSessions.splice(idx, 1);
+    this.flushTrashSync();
+    this._cleanupPurgedAssets([removed]);
+    return { ok: true, deletedId: sessionId, trash: this.getTrashSummary() };
+  }
+
+  emptyTrash() {
+    if (this.trashSessions.length === 0) {
+      return { ok: true, deletedCount: 0, trash: [] };
+    }
+    const purged = this.trashSessions;
+    this.trashSessions = [];
+    this.flushTrashSync();
+    this._cleanupPurgedAssets(purged);
+    return { ok: true, deletedCount: purged.length, trash: [] };
   }
 
   /**
@@ -579,10 +793,16 @@ class SessionService {
       return this.getSnapshotPayload();
     }
 
-    const deletedImages = [];
-    target.messages?.forEach((m) => {
-      if (Array.isArray(m.images)) deletedImages.push(...m.images);
-    });
+    const hasMessages = Array.isArray(target.messages) && target.messages.length > 0;
+    if (hasMessages) {
+      // 先写入回收站落盘，再从活跃列表移除，避免异常中断造成数据丢失
+      const trashed = { ...target, deletedAt: Date.now() };
+      this.trashSessions = [
+        trashed,
+        ...this.trashSessions.filter((s) => s.id !== sessionId),
+      ];
+      this.flushTrashSync();
+    }
 
     this.sessions = this.sessions.filter((s) => s.id !== sessionId);
     if (this.sessions.length === 0) {
@@ -594,7 +814,6 @@ class SessionService {
     }
 
     this.flushSync();
-    this.cleanupUnreferencedMedia(deletedImages);
     this.broadcast('session-deleted', {
       sessionId,
       sessions: this.sessions,
@@ -1855,6 +2074,17 @@ class SessionService {
       return;
     }
 
+    // 2d. Session Recycle Bin List: GET /api/sessions/trash
+    if (pathname === '/api/sessions/trash' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        ok: true,
+        retentionDays: TRASH_RETENTION_DAYS,
+        items: this.getTrashSummary(),
+      }));
+      return;
+    }
+
     // Read JSON body for POST / PATCH / DELETE
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -1882,6 +2112,30 @@ class SessionService {
           const result = this.getOrCreateEmptySession(body.title || '新对话', body.origin || 'MAIN', body.kind || 'chat');
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: true, ...result, mainSessionId: this.mainSessionId }));
+          return;
+        }
+
+        // 3b. Recycle Bin Actions: empty / restore / permanently delete
+        if (pathname === '/api/sessions/trash/empty' && req.method === 'POST') {
+          const result = this.emptyTrash();
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(result));
+          return;
+        }
+        const restoreTrashMatch = pathname.match(/^\/api\/sessions\/trash\/([^/]+)\/restore$/);
+        if (restoreTrashMatch && req.method === 'POST') {
+          const sid = decodeURIComponent(restoreTrashMatch[1]);
+          const result = this.restoreTrashSession(sid);
+          res.writeHead(result.ok ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(result));
+          return;
+        }
+        const deleteTrashMatch = pathname.match(/^\/api\/sessions\/trash\/([^/]+)$/);
+        if (deleteTrashMatch && req.method === 'DELETE') {
+          const sid = decodeURIComponent(deleteTrashMatch[1]);
+          const result = this.permanentlyDeleteTrashItem(sid);
+          res.writeHead(result.ok ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(result));
           return;
         }
 

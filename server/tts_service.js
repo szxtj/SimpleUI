@@ -511,6 +511,48 @@ class TtsService {
     };
   }
 
+  /**
+   * 仅删除指定消息 ID 集合对应的 TTS 音频（彻底删除回收站会话或到期清理时调用）。
+   * 若消息 ID 仍被权威提供器（活跃/回收站会话）保护则跳过。
+   */
+  deleteAudioForMessageIds(messageIds) {
+    if (!Array.isArray(messageIds) || messageIds.length === 0) {
+      return { ok: true, deletedCount: 0, freedBytes: 0, freedMB: '0.00' };
+    }
+    const validIds = this.messageIdProvider ? new Set(this.messageIdProvider()) : new Set();
+    const index = readAudioIndex();
+    let indexDirty = false;
+    let deletedCount = 0;
+    let freedBytes = 0;
+
+    for (const id of messageIds) {
+      if (!id || typeof id !== 'string' || validIds.has(id)) continue;
+      const entry = index[id];
+      if (!entry) continue;
+      if (entry.file) {
+        const full = path.join(OUTPUT_DIR, entry.file);
+        try {
+          const st = fs.statSync(full);
+          if (st.isFile()) freedBytes += st.size;
+        } catch {}
+        try {
+          fs.rmSync(full, { force: true });
+          deletedCount += 1;
+        } catch {}
+      }
+      delete index[id];
+      indexDirty = true;
+    }
+
+    if (indexDirty) writeAudioIndex(index);
+    return {
+      ok: true,
+      deletedCount,
+      freedBytes,
+      freedMB: (freedBytes / (1024 * 1024)).toFixed(2),
+    };
+  }
+
   downloadStatus() {
     return { ...this.download };
   }

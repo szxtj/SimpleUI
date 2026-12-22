@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { AppSettings } from '../../types/chat';
 import { DEFAULT_SETTINGS } from '../../services/storage';
 import { resolveLanguage, translations, Language, TranslationKeys } from '../../i18n';
-import { AppWindow, HardDrive, FolderOpen, Trash2, RefreshCw } from 'lucide-react';
+import { AppWindow, HardDrive, FolderOpen, Trash2, RefreshCw, RotateCcw } from 'lucide-react';
 import { CardResetButton, ServiceCard, ServicePrimaryButton, SERVICE_ACCENTS, SETTINGS_TAB_ACCENTS } from './services/shared';
 import {
   getStorageOverview,
@@ -11,8 +11,13 @@ import {
   triggerMediaGC,
   cleanTtsOrphans,
   cleanStaleStaging,
+  getTrashSessions,
+  restoreTrashSession,
+  deleteTrashSession,
+  emptyTrashSessions,
   DEFAULT_MEDIA_GC_GRACE_SECONDS,
   StorageOverview,
+  TrashSessionSummary,
 } from '../../services/mediaCleanup';
 import { SettingsTabId } from './types';
 
@@ -54,14 +59,20 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
 
   // 统一存储统计与两段式清理状态
   const [overview, setOverview] = useState<StorageOverview | null>(null);
-  const [busyKey, setBusyKey] = useState<'refresh' | 'media' | 'tts' | 'staging' | null>(null);
-  const [confirmKey, setConfirmKey] = useState<'media' | 'tts' | 'staging' | null>(null);
+  const [trashItems, setTrashItems] = useState<TrashSessionSummary[]>([]);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [storageMsg, setStorageMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [trashMsg, setTrashMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const confirmTimer = useRef<number | null>(null);
 
   const refreshStorage = React.useCallback(async () => {
-    const data = await getStorageOverview(DEFAULT_MEDIA_GC_GRACE_SECONDS);
+    const [data, trashRes] = await Promise.all([
+      getStorageOverview(DEFAULT_MEDIA_GC_GRACE_SECONDS),
+      getTrashSessions(),
+    ]);
     setOverview(data);
+    if (trashRes) setTrashItems(trashRes.items);
     return data;
   }, []);
 
@@ -86,7 +97,7 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
     if (confirmTimer.current) window.clearTimeout(confirmTimer.current);
   }, []);
 
-  const requestConfirm = (key: 'media' | 'tts' | 'staging'): boolean => {
+  const requestConfirm = (key: string): boolean => {
     if (confirmKey === key) {
       if (confirmTimer.current) window.clearTimeout(confirmTimer.current);
       setConfirmKey(null);
@@ -167,6 +178,76 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
       }
       if (res?.overview) setOverview(res.overview);
       else await refreshStorage();
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRestoreTrash = async (item: TrashSessionSummary) => {
+    if (busyKey) return;
+    setBusyKey(`restore:${item.id}`);
+    setTrashMsg(null);
+    try {
+      const res = await restoreTrashSession(item.id);
+      if (!res?.ok) {
+        setTrashMsg({ text: t('storageTrashActionFailed'), isError: true });
+      } else {
+        setTrashMsg({
+          text:
+            activeLang === 'zh'
+              ? `已恢复「${item.title}」`
+              : `Restored "${item.title}"`,
+        });
+        if (res.trash) setTrashItems(res.trash);
+      }
+      await refreshStorage();
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteTrashItem = async (item: TrashSessionSummary) => {
+    const key = `trash:${item.id}`;
+    if (busyKey || !requestConfirm(key)) return;
+    setBusyKey(key);
+    setTrashMsg(null);
+    try {
+      const res = await deleteTrashSession(item.id);
+      if (!res?.ok) {
+        setTrashMsg({ text: t('storageTrashActionFailed'), isError: true });
+      } else {
+        setTrashMsg({
+          text:
+            activeLang === 'zh'
+              ? `已彻底删除「${item.title}」`
+              : `Permanently deleted "${item.title}"`,
+        });
+        if (res.trash) setTrashItems(res.trash);
+      }
+      await refreshStorage();
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    if (busyKey || trashItems.length === 0 || !requestConfirm('trash-empty')) return;
+    setBusyKey('trash-empty');
+    setTrashMsg(null);
+    try {
+      const res = await emptyTrashSessions();
+      if (!res?.ok) {
+        setTrashMsg({ text: t('storageTrashActionFailed'), isError: true });
+      } else {
+        setTrashMsg({
+          text:
+            activeLang === 'zh'
+              ? `已清空回收站（${res.deletedCount} 个对话）`
+              : `Emptied recycle bin (${res.deletedCount} chat${res.deletedCount === 1 ? '' : 's'})`,
+        });
+        setTrashItems([]);
+      }
+      await refreshStorage();
     } finally {
       setBusyKey(null);
     }
@@ -457,6 +538,126 @@ export const AppSettingsPanel: React.FC<AppSettingsPanelProps> = ({
                 }`}
               >
                 {storageMsg.text}
+              </div>
+            )}
+          </div>
+
+          {/* 对话回收站（30 天保留，启动自动彻底删除） */}
+          <div className="p-5 rounded-2xl bg-white dark:bg-[#202127] border border-black/5 dark:border-white/5 space-y-3 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Trash2 className={`w-4 h-4 flex-shrink-0 ${SERVICE_ACCENTS[SETTINGS_TAB_ACCENTS.storage].icon}`} />
+                <span className="font-semibold text-xs text-[#1f2328] dark:text-[#f1f3f7] truncate">
+                  {t('storageTrashTitle')}
+                </span>
+                {trashItems.length > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${SERVICE_ACCENTS[SETTINGS_TAB_ACCENTS.storage].badge}`}>
+                    {trashItems.length}
+                    {overview?.trash?.bytes ? ` · ${formatSize(overview.trash.bytes)}` : ''}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleEmptyTrash}
+                disabled={trashItems.length === 0 || busyKey !== null}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-medium transition-all cursor-pointer flex-shrink-0 ${
+                  confirmKey === 'trash-empty'
+                    ? 'bg-red-500 hover:bg-red-600 text-white'
+                    : 'bg-[#f6f8fa] dark:bg-[#18191c] hover:bg-black/5 dark:hover:bg-white/10 text-zinc-700 dark:text-[#cfd3dc] border border-black/10 dark:border-white/10'
+                } disabled:opacity-40 disabled:cursor-not-allowed`}
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>{confirmKey === 'trash-empty' ? t('storageTrashConfirmEmpty') : t('storageTrashEmptyBtn')}</span>
+              </button>
+            </div>
+
+            <p className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              {t('storageTrashDesc')}
+            </p>
+
+            {trashItems.length === 0 ? (
+              <div className="py-5 text-center text-[11px] text-zinc-400 dark:text-zinc-500 rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-black/5 dark:border-white/5">
+                {t('storageTrashEmpty')}
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                {trashItems.map((item) => {
+                  const delKey = `trash:${item.id}`;
+                  const confirming = confirmKey === delKey;
+                  const expiringSoon = item.remainingDays <= 3;
+                  const remainingLabel =
+                    activeLang === 'zh'
+                      ? item.remainingDays === 0
+                        ? '即将清理'
+                        : `剩 ${item.remainingDays} 天`
+                      : item.remainingDays === 0
+                      ? 'Due'
+                      : `${item.remainingDays}d left`;
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-black/5 dark:border-white/5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-medium text-[#1f2328] dark:text-[#f1f3f7] truncate" title={item.title}>
+                          {item.title}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5 flex-wrap">
+                          <span>
+                            {item.messageCount} {t('storageTrashItemCountSuffix')}
+                          </span>
+                          {item.imageCount > 0 && (
+                            <>
+                              <span>·</span>
+                              <span>
+                                {item.imageCount} {t('storageTrashImageSuffix')}
+                              </span>
+                            </>
+                          )}
+                          <span>·</span>
+                          <span className={expiringSoon ? 'text-amber-600 dark:text-amber-400 font-medium' : ''}>
+                            {remainingLabel}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreTrash(item)}
+                          disabled={busyKey !== null}
+                          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium bg-white dark:bg-[#202127] hover:bg-black/5 dark:hover:bg-white/10 text-zinc-700 dark:text-[#cfd3dc] border border-black/10 dark:border-white/10 transition-all cursor-pointer disabled:opacity-40"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{t('storageTrashRestore')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTrashItem(item)}
+                          disabled={busyKey !== null}
+                          className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-medium transition-all cursor-pointer ${
+                            confirming
+                              ? 'bg-red-500 hover:bg-red-600 text-white'
+                              : 'text-zinc-400 hover:text-red-500 hover:bg-red-500/10'
+                          } disabled:opacity-40`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{confirming ? t('storageTrashConfirmDelete') : t('storageTrashDelete')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {trashMsg && (
+              <div
+                className={`text-xs font-medium ${
+                  trashMsg.isError ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {trashMsg.text}
               </div>
             )}
           </div>

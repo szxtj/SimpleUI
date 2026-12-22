@@ -498,6 +498,8 @@ server.on('listening', () => {
   translateService.init();
   // 绑定权威消息 ID 提供器，供 TTS 孤儿音频清理与存储页统计使用
   ttsService.setMessageIdProvider(() => sessionService.getAllMessageIds());
+  // 绑定回收站到期/彻底删除时的 TTS 音频即时清理钩子
+  sessionService.setTtsCleanupHandler((ids) => ttsService.deleteAudioForMessageIds(ids));
   // 文字转语音服务初始化（按需加载，不在启动时拉起模型）
   ttsService.init();
   // 视觉文档识别服务初始化（按需加载）

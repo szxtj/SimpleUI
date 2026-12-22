@@ -769,4 +769,147 @@ await test('19. End-to-end Wiki RAG pipeline: modelRef propagation, protocol lay
   }
 });
 
+// 20. Session recycle bin: soft delete, empty bypass, asset protection, restore order, manual delete/empty, and 30-day auto-purge
+await test('20. Session recycle bin lifecycle, asset protection, and 30-day startup auto-purge', async () => {
+  const { execFileSync } = await import('child_process');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'simpleui-trash-test-'));
+  try {
+    const script = `
+      import assert from 'assert';
+      import fs from 'fs';
+      import path from 'path';
+      import { pathToFileURL } from 'url';
+
+      const root = process.argv[1];
+      const dataDir = process.env.SIMPLEUI_DATA_DIR;
+      const now = Date.now();
+      const DAY = 24 * 60 * 60 * 1000;
+
+      // Seed sessions.json + sessions_trash.json (one expired 31d, one fresh 2d)
+      fs.writeFileSync(path.join(dataDir, 'sessions.json'), JSON.stringify({
+        version: 2,
+        mainSessionId: 's-keep',
+        sessions: [
+          {
+            id: 's-keep',
+            title: 'Keep',
+            createdAt: now - 5 * DAY,
+            updatedAt: now - 1 * DAY,
+            messages: [{ id: 'm-keep-1', role: 'user', content: 'hi', timestamp: now - 1 * DAY }],
+          },
+          {
+            id: 's-del',
+            title: 'To Trash',
+            createdAt: now - 4 * DAY,
+            updatedAt: now - 3 * DAY,
+            messages: [
+              { id: 'm-del-1', role: 'user', content: 'with pic', images: ['/api/media/abc123.png'], timestamp: now - 3 * DAY },
+              { id: 'm-del-2', role: 'assistant', content: 'reply', timestamp: now - 3 * DAY + 100 },
+            ],
+          },
+          {
+            id: 's-empty',
+            title: 'Empty',
+            createdAt: now - 2 * DAY,
+            updatedAt: now - 2 * DAY,
+            messages: [],
+          },
+        ],
+      }));
+
+      fs.writeFileSync(path.join(dataDir, 'sessions_trash.json'), JSON.stringify({
+        version: 1,
+        items: [
+          {
+            id: 't-expired',
+            title: 'Expired',
+            createdAt: now - 40 * DAY,
+            updatedAt: now - 40 * DAY,
+            deletedAt: now - 31 * DAY,
+            messages: [{ id: 'm-exp-1', role: 'user', content: 'old', timestamp: now - 40 * DAY }],
+          },
+          {
+            id: 't-fresh',
+            title: 'Fresh',
+            createdAt: now - 10 * DAY,
+            updatedAt: now - 10 * DAY,
+            deletedAt: now - 2 * DAY,
+            messages: [{ id: 'm-fresh-1', role: 'assistant', content: 'recent', timestamp: now - 10 * DAY }],
+          },
+        ],
+      }));
+
+      const { sessionService } = await import(pathToFileURL(path.join(root, 'server/session_service.js')).href);
+      const { ttsService } = await import(pathToFileURL(path.join(root, 'server/tts_service.js')).href);
+
+      // 1. Startup auto-purge removed t-expired and kept t-fresh
+      let summary = sessionService.getTrashSummary();
+      assert.strictEqual(summary.length, 1);
+      assert.strictEqual(summary[0].id, 't-fresh');
+      assert.ok(summary[0].remainingDays >= 27 && summary[0].remainingDays <= 29);
+
+      // Pending TTS cleanup flushed on handler registration
+      const purgedTts = [];
+      sessionService.setTtsCleanupHandler((ids) => purgedTts.push(...ids));
+      assert.deepStrictEqual(purgedTts, ['m-exp-1']);
+
+      // 2. Empty session bypasses recycle bin
+      sessionService.deleteSession('s-empty');
+      assert.strictEqual(sessionService.getTrashSummary().length, 1);
+      assert.ok(!sessionService.sessions.some((s) => s.id === 's-empty'));
+
+      // 3. Non-empty session moves to trash and its media/message IDs stay protected
+      sessionService.deleteSession('s-del');
+      assert.ok(!sessionService.sessions.some((s) => s.id === 's-del'));
+      summary = sessionService.getTrashSummary();
+      assert.strictEqual(summary.length, 2);
+      assert.strictEqual(summary[0].id, 's-del');
+      assert.strictEqual(summary[0].imageCount, 1);
+      assert.ok(sessionService.getReferencedMediaFilenames().has('abc123.png'));
+      assert.ok(sessionService.getAllMessageIds().has('m-del-1'));
+      assert.ok(sessionService.getAllMessageIds().has('m-del-2'));
+
+      // 4. Restore puts s-del back in chronological order (after s-keep) and removes from trash
+      const restored = sessionService.restoreTrashSession('s-del');
+      assert.strictEqual(restored.ok, true);
+      assert.deepStrictEqual(sessionService.sessions.map((s) => s.id), ['s-keep', 's-del']);
+      assert.strictEqual(sessionService.getTrashSummary().length, 1);
+
+      // 5. Delete again then permanently delete -> releases message IDs and triggers TTS cleanup
+      sessionService.deleteSession('s-del');
+      purgedTts.length = 0;
+      const perm = sessionService.permanentlyDeleteTrashItem('s-del');
+      assert.strictEqual(perm.ok, true);
+      assert.ok(!sessionService.getReferencedMediaFilenames().has('abc123.png'));
+      assert.ok(!sessionService.getAllMessageIds().has('m-del-2'));
+      assert.deepStrictEqual(purgedTts.sort(), ['m-del-1', 'm-del-2']);
+
+      // 6. Empty trash removes remaining item and triggers TTS cleanup
+      purgedTts.length = 0;
+      const emptied = sessionService.emptyTrash();
+      assert.strictEqual(emptied.ok, true);
+      assert.strictEqual(emptied.deletedCount, 1);
+      assert.strictEqual(sessionService.getTrashSummary().length, 0);
+      assert.deepStrictEqual(purgedTts, ['m-fresh-1']);
+      assert.strictEqual(typeof ttsService.deleteAudioForMessageIds, 'function');
+
+      // Ensure heartbeat timer does not hang the subprocess
+      clearInterval(sessionService.heartbeatTimer);
+    `;
+
+    execFileSync(process.execPath, ['--input-type=module', '-e', script, ROOT], {
+      env: { ...process.env, SIMPLEUI_DATA_DIR: tmpDir },
+      stdio: 'pipe',
+    });
+
+    const storageSrc = fs.readFileSync(path.join(ROOT, 'server/storage_service.js'), 'utf8');
+    assert.match(storageSrc, /trash:\s*trashStats/);
+    const panelSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/AppSettingsPanel.tsx'), 'utf8');
+    assert.match(panelSrc, /storageTrashTitle/);
+    assert.match(panelSrc, /handleEmptyTrash/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 console.log(`\n🎉 All ${passed} backend core regression tests passed!`);

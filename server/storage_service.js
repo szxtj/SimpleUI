@@ -6,6 +6,7 @@ import { dirSize, sendJson, readJsonBody } from './service_utils.js';
 import { measureStaleStaging, sweepStaleStaging } from './download_store.js';
 import { mediaService } from './media_service.js';
 import { ttsService } from './tts_service.js';
+import { sessionService } from './session_service.js';
 
 const USER_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'SimpleUI');
 const MODELS_DIR = path.join(USER_DIR, 'models');
@@ -95,8 +96,9 @@ export function getStorageOverview(graceSeconds = 300) {
 
   const tts = ttsService.getAudioStorageStats();
   const sessionsBytes = safeFileSize(SESSIONS_FILE);
+  const trashStats = sessionService.getTrashStats();
   const folderIndexBytes = dirSize(FOLDER_INDEX_DIR);
-  const totalBytes = modelsBytes + mediaBytes + tts.totalBytes + sessionsBytes + folderIndexBytes;
+  const totalBytes = modelsBytes + mediaBytes + tts.totalBytes + sessionsBytes + trashStats.bytes + folderIndexBytes;
 
   return {
     totalBytes,
@@ -118,6 +120,7 @@ export function getStorageOverview(graceSeconds = 300) {
       orphanBytes: tts.orphanBytes,
     },
     sessions: { bytes: sessionsBytes },
+    trash: trashStats,
     folderIndex: { dir: FOLDER_INDEX_DIR, bytes: folderIndexBytes },
     staging: { dirs: stagingDirs, bytes: stagingBytes },
   };

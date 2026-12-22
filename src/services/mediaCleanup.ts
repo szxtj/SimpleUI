@@ -31,8 +31,20 @@ export interface StorageOverview {
     orphanBytes: number;
   };
   sessions: { bytes: number };
+  trash?: { count: number; bytes: number; retentionDays: number };
   folderIndex: { dir: string; bytes: number };
   staging: { dirs: number; bytes: number };
+}
+
+export interface TrashSessionSummary {
+  id: string;
+  title: string;
+  messageCount: number;
+  imageCount: number;
+  deletedAt: number;
+  expiresAt: number;
+  remainingDays: number;
+  sizeBytes: number;
 }
 
 export const DEFAULT_MEDIA_GC_GRACE_SECONDS = 300;
@@ -150,6 +162,56 @@ export async function cleanStaleStaging(): Promise<{ removedDirs: number; overvi
     }
   } catch (err) {
     console.warn('[mediaCleanup] Staging cleanup request failed:', err);
+  }
+  return null;
+}
+
+/** 读取已删除对话回收站列表 */
+export async function getTrashSessions(): Promise<{ retentionDays: number; items: TrashSessionSummary[] } | null> {
+  try {
+    const res = await fetch('/api/sessions/trash', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        retentionDays: Number(data?.retentionDays) || 30,
+        items: Array.isArray(data?.items) ? data.items : [],
+      };
+    }
+  } catch (err) {
+    console.warn('[mediaCleanup] Failed to read trash sessions:', err);
+  }
+  return null;
+}
+
+/** 恢复回收站中的对话 */
+export async function restoreTrashSession(id: string): Promise<{ ok: boolean; trash?: TrashSessionSummary[] } | null> {
+  try {
+    const res = await fetch(`/api/sessions/trash/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+    if (res.ok) return await res.json();
+  } catch (err) {
+    console.warn('[mediaCleanup] Failed to restore trash session:', err);
+  }
+  return null;
+}
+
+/** 彻底删除回收站中的单条对话 */
+export async function deleteTrashSession(id: string): Promise<{ ok: boolean; trash?: TrashSessionSummary[] } | null> {
+  try {
+    const res = await fetch(`/api/sessions/trash/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res.ok) return await res.json();
+  } catch (err) {
+    console.warn('[mediaCleanup] Failed to delete trash session:', err);
+  }
+  return null;
+}
+
+/** 清空整个对话回收站 */
+export async function emptyTrashSessions(): Promise<{ ok: boolean; deletedCount: number; trash: TrashSessionSummary[] } | null> {
+  try {
+    const res = await fetch('/api/sessions/trash/empty', { method: 'POST' });
+    if (res.ok) return await res.json();
+  } catch (err) {
+    console.warn('[mediaCleanup] Failed to empty trash:', err);
   }
   return null;
 }
