@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, ChevronRight, Loader2 } from 'lucide-react';
+import { Check, ChevronRight, FileText, Loader2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { TranslationKeys } from '../i18n/translations';
 import { TurnStageKind, TurnStageRecord } from '../types/chat';
@@ -17,6 +17,9 @@ interface StageLadderProps {
   turnStage?: 'rag' | 'prefill';
   /** prefill 开始时刻（用于给「正在载入上下文」这行计时） */
   prefillStartedAt?: number;
+  /** 本轮实际注入模型的 RAG 原文（存在且提供回调时在摘要行右侧显示小按钮） */
+  ragContext?: string;
+  onOpenRagContext?: () => void;
 }
 
 /** 阶段 → 文案 key（复用已有的阶段文案，两窗口共用同一份映射） */
@@ -111,6 +114,8 @@ export const StageLadder: React.FC<StageLadderProps> = ({
   phasesActive,
   turnStage,
   prefillStartedAt,
+  ragContext,
+  onOpenRagContext,
 }) => {
   const { t } = useI18n();
   const [now, setNow] = useState<number>(() => Date.now());
@@ -211,21 +216,35 @@ export const StageLadder: React.FC<StageLadderProps> = ({
         const summaryText = `${t('stageSummaryLabel')} · ${rows.length}${t('stageStepsUnit')}`;
         return (
           <div key={key} data-stage-ladder-block={key} className="select-none">
-            <button
-              onClick={() => setUserOpen((prev) => ({ ...prev, [key]: !open }))}
-              data-stage-ladder-summary={key}
-              className="w-full flex items-center gap-2 group/ladder text-left cursor-pointer select-none"
-            >
-              <LadderRow
-                text={summaryText}
-                ms={totalMs}
-                done={isBlockDone}
-                active={isBlockActive}
-                headline
-                expandable
-                open={open}
-              />
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => setUserOpen((prev) => ({ ...prev, [key]: !open }))}
+                data-stage-ladder-summary={key}
+                className="flex items-center gap-2 group/ladder text-left cursor-pointer select-none min-w-0"
+              >
+                <LadderRow
+                  text={summaryText}
+                  ms={totalMs}
+                  done={isBlockDone}
+                  active={isBlockActive}
+                  headline
+                  expandable
+                  open={open}
+                />
+              </button>
+              {key === 'rag' && ragContext && onOpenRagContext && (
+                <button
+                  type="button"
+                  onClick={onOpenRagContext}
+                  data-open-rag-raw="true"
+                  title={t('viewRagContext')}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-500 hover:text-emerald-600 bg-black/[0.04] hover:bg-emerald-500/10 border border-black/[0.06] hover:border-emerald-500/25 dark:text-zinc-400 dark:hover:text-emerald-400 dark:bg-white/[0.05] dark:border-white/[0.08] transition-colors cursor-pointer flex-shrink-0"
+                >
+                  <FileText className="w-3 h-3" />
+                  <span>{t('viewRagContextShort')}</span>
+                </button>
+              )}
+            </div>
 
             {open && (
               <div className="mt-1.5 mb-1 ml-[7px] pl-3.5 border-l-2 border-black/[0.07] dark:border-white/[0.09] space-y-1 select-none">

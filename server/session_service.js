@@ -920,6 +920,7 @@ class SessionService {
       : [{ kind: 'prefill', startedAt: Date.now() }];
     let promptToSend = textToSend;
     let foundCitations = [];
+    let ragContextSent = '';
 
     // RAG 检索规划由当前 chat model 担任：统一走 resolveWireModel()，避免 qwen-qa / maple 发错 model 字段
     const chatModelRef = isDeepSeek
@@ -931,6 +932,7 @@ class SessionService {
         }
       : {
           provider: 'local',
+          engine: settings.apiProvider,
           port: settings.apiPort,
           model: resolveWireModel(settings.apiProvider, settings.modelId, ttfService),
         };
@@ -983,7 +985,8 @@ class SessionService {
     try {
       // 1. Offline Wiki RAG Phase（shouldRunWiki 在轮次入口算好穿进来，避免两处判定漂移）
     if (shouldRunWiki) {
-      const unsubscribeStage = onRagStageChange(({ stage, detail, at }) => {
+      const unsubscribeStage = onRagStageChange(({ stage, detail, at, sessionId: evSessionId }) => {
+        if (evSessionId && evSessionId !== sessionId) return;
         if (signal.aborted) return;
         if (!RECORDABLE_RAG_STAGES.includes(stage)) return;
         const last = stages[stages.length - 1];
@@ -1013,9 +1016,13 @@ class SessionService {
       });
 
       try {
-        const rag = await wikiService.getRagContext(textToSend, signal, chatModelRef);
+        const rag = await wikiService.getRagContext(textToSend, signal, chatModelRef, {
+          historyMessages,
+          sessionId,
+        });
         if (rag && rag.needsWiki && Array.isArray(rag.citations) && rag.citations.length > 0) {
-          promptToSend = buildGroundingPrompt(rag.promptContext, textToSend, lang);
+          ragContextSent = rag.promptContext || '';
+          promptToSend = buildGroundingPrompt(ragContextSent, textToSend, lang);
           foundCitations = rag.citations;
         }
       } catch (err) {
@@ -1051,6 +1058,7 @@ class SessionService {
           messageId: assistantMessageId,
           message: finalMsg,
         });
+        return;
       } finally {
         unsubscribeStage();
       }
@@ -1150,6 +1158,7 @@ class SessionService {
         if (remainingForRag < 200) {
           promptToSend = textToSend;
           foundCitations = [];
+          ragContextSent = '';
         } else {
           // 从已构建的 promptToSend 中截断百科正文，按原始比例换算字符目标
           const ragMatch = lang === 'en'
@@ -1161,13 +1170,30 @@ class SessionService {
               Math.floor(remainingForRag / Math.max(0.5, this.calibrationFactors[normalizeBudgetProvider(settings.apiProvider)] || 1.0))
             );
             const clipped = truncateTextToTokenBudget(ragMatch[1], rawBudget, settings.apiProvider);
+            ragContextSent = clipped || '';
             promptToSend = clipped ? buildGroundingPrompt(clipped, textToSend, lang) : textToSend;
             if (!clipped) foundCitations = [];
           } else {
             promptToSend = textToSend;
             foundCitations = [];
+            ragContextSent = '';
           }
         }
+      }
+      // 把本轮实际注入给模型的最终 RAG 文本挂到消息上（供侧栏 / 浮窗 Raw Text 复用查看）
+      if (ragContextSent) {
+        this.updateMessageInSession(sessionId, assistantMessageId, (m) => ({
+          ...m,
+          ragContext: ragContextSent,
+        }));
+        this.scheduleSave();
+        this.broadcast('turn-stage', {
+          sessionId,
+          messageId: assistantMessageId,
+          stage: 'prefill',
+          pending: true,
+          ragContext: ragContextSent,
+        });
       }
     }
 

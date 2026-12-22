@@ -11,7 +11,7 @@ import { MessageSpeechBar, MessageSpeechTrigger } from './MessageSpeech';
 
 interface MessageItemProps {
   message: ChatMessage;
-  onOpenWiki?: (title: string, context?: string) => void;
+  onOpenWiki?: (title: string) => void;
   onRetry?: (messageId: string) => void;
   onDelete?: (messageId: string) => void;
   /** 用户气泡的重试目标：紧随其后的助手回复 id（与浮窗的用户气泡重试一致） */
@@ -42,6 +42,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(({
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [showRawModal, setShowRawModal] = useState(false);
+  const [showRagRawModal, setShowRagRawModal] = useState(false);
   const [previewImageIndex, setPreviewImageIndex] = useState<number | null>(null);
   const isUser = message.role === 'user';
   /**
@@ -134,6 +135,18 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(({
             phasesActive={phasesActive}
             turnStage={message.stage}
             prefillStartedAt={message.prefillStartedAt}
+            ragContext={message.ragContext}
+            onOpenRagContext={
+              message.ragContext
+                ? () =>
+                    onOpenRawText
+                      ? onOpenRawText({
+                          messageId: `${message.id}-rag`,
+                          content: message.ragContext!,
+                        })
+                      : setShowRagRawModal(true)
+                : undefined
+            }
           />
           {/* Thinking Process Accordion */}
           {(message.reasoningContent || message.isThinking) && (
@@ -174,7 +187,7 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(({
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    onOpenWiki?.(c.title, c.context);
+                    onOpenWiki?.(c.title);
                   }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-emerald-500/10 hover:bg-emerald-500/20 active:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 hover:border-emerald-500/35 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer select-none"
                   title={c.title}
@@ -276,6 +289,13 @@ export const MessageItem: React.FC<MessageItemProps> = React.memo(({
             onClose={() => setShowRawModal(false)}
             content={message.content || ''}
           />
+          {message.ragContext && (
+            <RawMarkdownModal
+              isOpen={showRagRawModal}
+              onClose={() => setShowRagRawModal(false)}
+              content={message.ragContext}
+            />
+          )}
         </div>
       )}
 

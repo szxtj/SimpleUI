@@ -450,16 +450,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Handle Wiki content proxy (for iframe embedding on the same origin)
-  if (req.url.startsWith('/wiki-content/')) {
-    const targetPath = req.url.replace('/wiki-content/', '/');
-    proxyRequest(req, res, `http://127.0.0.1:${wikiService.port}${targetPath}`);
-    return;
-  }
-
-  // Kiwix 条目内容同源转发：
-  // 让知识库 iframe 以 /content/{id}/{title} 加载（与应用同源），从而允许父页面
-  // 向 iframe 注入「抽取正文」，并与条目内的 ./_mw_/... 相对资源路径天然兼容。
+  // Kiwix 条目内容同源转发（供条目内的 ./_assets_/... 图片资源加载）
   if (req.url.startsWith('/content/')) {
     proxyRequest(req, res, `http://127.0.0.1:${wikiService.port}${req.url}`);
     return;

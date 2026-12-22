@@ -7,14 +7,31 @@
 // 因此：抽取正文以原生 React 组件渲染（主题天然跟随 APP）；
 // 原版页面通过系统浏览器打开（一键可达）。
 
-export const WIKI_CONTENT_ID = 'wikipedia_zh_all_maxi';
+let currentContentId = 'wikipedia_zh_all_maxi';
+let currentWikiPort = 31236;
 
+export const WIKI_CONTENT_ID = 'wikipedia_zh_all_maxi';
 export const WIKI_BASE_URL = `http://127.0.0.1:31236/content/${WIKI_CONTENT_ID}/`;
+
+/** 由 WikiAPI.getStatus() 动态同步当前加载 ZIM 的 contentId 与端口 */
+export function setWikiTarget(target: { contentId?: string | null; port?: number | null }) {
+  if (target.contentId && String(target.contentId).trim()) {
+    currentContentId = String(target.contentId).trim();
+  }
+  if (typeof target.port === 'number' && Number.isInteger(target.port) && target.port >= 1024 && target.port <= 65535) {
+    currentWikiPort = target.port;
+  }
+}
+
+export function getWikiContentId(): string {
+  return currentContentId;
+}
 
 /** 原版条目页（系统浏览器打开） */
 export function buildWikiExternalUrl(title?: string | null): string {
-  if (!title) return WIKI_BASE_URL;
-  return `${WIKI_BASE_URL}${encodeURIComponent(title)}`;
+  const base = `http://127.0.0.1:${currentWikiPort}/content/${currentContentId}/`;
+  if (!title) return base;
+  return `${base}${encodeURIComponent(title)}`;
 }
 
 /**
@@ -26,5 +43,5 @@ export function resolveWikiAsset(src?: string | null): string {
   if (!raw) return '';
   if (/^(?:https?:)?\/\//i.test(raw) || raw.startsWith('data:')) return raw;
   const rel = raw.replace(/^\.\//, '').replace(/^\/+/, '');
-  return `/content/${WIKI_CONTENT_ID}/${rel}`;
+  return `/content/${currentContentId}/${rel}`;
 }

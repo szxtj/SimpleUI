@@ -19,15 +19,10 @@ const EMPTY: PanelState = { tabs: [], activeId: null, visible: false };
 
 /**
  * 同一个 id 再次打开时的合并策略：
- *   - 条目页：已有注入原文就保留（从搜索进过一次、再从胶囊进，不应把上下文降级掉）
  *   - 图片页：索引跟着最后点的走
  *   - 其余：保持原对象，避免无谓重渲染
  */
 function mergeTab(prev: PanelTab, next: PanelTab): PanelTab {
-  if (prev.kind === 'wiki-article' && next.kind === 'wiki-article') {
-    const injected = prev.injected ?? next.injected ?? null;
-    return injected === prev.injected ? prev : { ...prev, injected };
-  }
   if (prev.kind === 'image' && next.kind === 'image') {
     return prev.index === next.index && prev.images === next.images
       ? prev
@@ -43,7 +38,7 @@ export interface PanelTabsApi {
   activeTab: PanelTab | null;
   /** `+` / 面板开关（无标签时）：复用单例搜索页 */
   openSearch: () => void;
-  openArticle: (title: string, injected?: string | null) => void;
+  openArticle: (title: string) => void;
   openRawText: (input: { messageId: string; content: string; title?: string }) => void;
   openImage: (input: { messageId: string; images: string[]; index: number }) => void;
   closeTab: (id: string) => void;
@@ -78,8 +73,8 @@ export function usePanelTabs(): PanelTabsApi {
   }, [open]);
 
   const openArticle = useCallback(
-    (title: string, injected?: string | null) => {
-      open({ id: wikiArticleTabId(title), kind: 'wiki-article', title, injected: injected ?? null });
+    (title: string) => {
+      open({ id: wikiArticleTabId(title), kind: 'wiki-article', title });
     },
     [open]
   );

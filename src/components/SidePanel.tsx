@@ -14,9 +14,8 @@ interface SidePanelProps {
   tabs: PanelTab[];
   activeId: string | null;
   visible: boolean;
-  /** 知识库是否可用（服务开启 + ZIM 就绪 + 非 DeepSeek） */
+  /** 知识库是否可用（所选 .zim 存在且在线） */
   kbReady: boolean;
-  wikiEnabled: boolean;
   onActivate: (id: string) => void;
   onCloseTab: (id: string) => void;
   onNewTab: () => void;
@@ -47,7 +46,6 @@ export const SidePanel: React.FC<SidePanelProps> = ({
   activeId,
   visible,
   kbReady,
-  wikiEnabled,
   onActivate,
   onCloseTab,
   onNewTab,
@@ -67,20 +65,12 @@ export const SidePanel: React.FC<SidePanelProps> = ({
         return (
           <WikiSearchPage
             kbReady={kbReady}
-            wikiEnabled={wikiEnabled}
             onOpenArticle={onOpenArticle}
             onQueryChange={(q) => onQueryChange(tab.id, q)}
           />
         );
       case 'wiki-article':
-        return (
-          <WikiArticlePage
-            title={tab.title}
-            injected={tab.injected}
-            kbReady={kbReady}
-            wikiEnabled={wikiEnabled}
-          />
-        );
+        return <WikiArticlePage title={tab.title} kbReady={kbReady} />;
       case 'raw-text':
         return <RawTextPage content={tab.content} />;
       case 'image':

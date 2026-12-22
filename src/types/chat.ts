@@ -65,6 +65,7 @@ export interface ChatMessage {
   timestamp: number;
   error?: string;
   citations?: WikiCitation[];   // Offline Wiki citations
+  ragContext?: string;          // Actual RAG text injected into this turn's prompt
 }
 
 export interface ChatSession {
@@ -308,6 +309,7 @@ export interface WikiStatusInfo {
   zimPath: string | null;
   fileExists?: boolean;
   contentId: string | null;
+  language?: string;
   bookTitle: string;
   articleCount: number;
   mediaCount: number;

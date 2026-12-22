@@ -681,8 +681,8 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
   );
 
   const handleOpenWiki = useCallback(
-    (title: string, context?: string) => {
-      panel.openArticle(title, context ?? null);
+    (title: string) => {
+      panel.openArticle(title);
     },
     [panel.openArticle]
   );
@@ -840,12 +840,11 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
           activeId={panel.activeId}
           visible={panel.visible}
           kbReady={kbReady}
-          wikiEnabled={wikiStatus.enabled}
           onActivate={panel.activateTab}
           onCloseTab={panel.closeTab}
           onNewTab={panel.openSearch}
           onCollapse={toggleRightPanel}
-          onOpenArticle={(title) => panel.openArticle(title, null)}
+          onOpenArticle={(title) => panel.openArticle(title)}
           onQueryChange={panel.setSearchQuery}
           onImageIndexChange={panel.setImageIndex}
           onResizeStateChange={setPanelResizing}

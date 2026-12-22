@@ -336,6 +336,7 @@ export function useSessionStore(
             prefillStartedAt?: number;
             stages?: TurnStageRecord[];
             citations?: WikiCitation[];
+            ragContext?: string;
           } = JSON.parse(e.data);
           if (!data?.sessionId || !data?.messageId) return;
 
@@ -358,6 +359,7 @@ export function useSessionStore(
                         : {}),
                       ...(data.stages !== undefined ? { stages: data.stages } : {}),
                       ...(data.citations !== undefined ? { citations: data.citations } : {}),
+                      ...(data.ragContext !== undefined ? { ragContext: data.ragContext } : {}),
                     }
                   : m
               ),

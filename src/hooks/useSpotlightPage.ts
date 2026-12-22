@@ -9,7 +9,7 @@ import { useCallback, useMemo, useState } from 'react';
  */
 export type SpotlightPage =
   | { kind: 'wiki-search'; key: 'search' }
-  | { kind: 'wiki-article'; key: string; title: string; injected?: string | null }
+  | { kind: 'wiki-article'; key: string; title: string }
   | { kind: 'raw-text'; key: string; title: string; content: string }
   | { kind: 'image'; key: string; images: string[]; index: number };
 

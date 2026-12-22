@@ -63,7 +63,7 @@ interface ChatViewProps {
   wikiEnabled?: boolean;
   wikiPanelOpen?: boolean;
   onToggleWikiPanel?: () => void;
-  onOpenWiki?: (title: string, context?: string) => void;
+  onOpenWiki?: (title: string) => void;
   /** 回答原文 / 发送图片：交给右侧面板开标签页（不传则走消息内部的旧弹窗） */
   onOpenRawText?: (payload: { messageId: string; content: string }) => void;
   onOpenImage?: (payload: { messageId: string; images: string[]; index: number }) => void;

@@ -13,9 +13,8 @@ interface SearchResult {
 }
 
 interface WikiSearchPageProps {
-  /** 服务开启 && ZIM 就绪 && 非 DeepSeek。false 时一律不发请求 */
+  /** ZIM 就绪且在线。false 时一律不发请求 */
   kbReady: boolean;
-  wikiEnabled: boolean;
   /** 点击结果：主窗口开一个新标签，浮窗压一层新页面 */
   onOpenArticle: (title: string) => void;
   /** 关键词回写（仅用于标签标题展示） */
@@ -33,7 +32,6 @@ interface WikiSearchPageProps {
  */
 export const WikiSearchPage: React.FC<WikiSearchPageProps> = ({
   kbReady,
-  wikiEnabled,
   onOpenArticle,
   onQueryChange,
   autoFocus = true,
@@ -87,7 +85,7 @@ export const WikiSearchPage: React.FC<WikiSearchPageProps> = ({
 
       <div className="relative min-h-0 flex-1 overflow-y-auto">
         {!kbReady ? (
-          <KbUnavailable wikiEnabled={wikiEnabled} />
+          <KbUnavailable />
         ) : searched ? (
           <div className="divide-y divide-black/5 dark:divide-white/10">
             {results.length === 0 && (

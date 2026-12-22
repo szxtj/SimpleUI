@@ -12,7 +12,6 @@ interface SpotlightPageLayerProps {
   /** 页面栈：**全部常驻挂载**，只显示栈顶 → 返回时搜索关键词/结果/滚动位置都还在 */
   stack: SpotlightPage[];
   kbReady: boolean;
-  wikiEnabled: boolean;
   /** 搜索结果点条目：再压一层（返回可回到结果页） */
   onOpenArticle: (title: string) => void;
   onBack: () => void;
@@ -28,7 +27,6 @@ interface SpotlightPageLayerProps {
 export const SpotlightPageLayer: React.FC<SpotlightPageLayerProps> = ({
   stack,
   kbReady,
-  wikiEnabled,
   onOpenArticle,
   onBack,
   onClose,
@@ -87,7 +85,6 @@ export const SpotlightPageLayer: React.FC<SpotlightPageLayerProps> = ({
         return (
           <WikiSearchPage
             kbReady={kbReady}
-            wikiEnabled={wikiEnabled}
             onOpenArticle={onOpenArticle}
             chrome={chrome}
           />
@@ -96,9 +93,7 @@ export const SpotlightPageLayer: React.FC<SpotlightPageLayerProps> = ({
         return (
           <WikiArticlePage
             title={page.title}
-            injected={page.injected}
             kbReady={kbReady}
-            wikiEnabled={wikiEnabled}
             chrome={chrome}
           />
         );

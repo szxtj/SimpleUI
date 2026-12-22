@@ -8,7 +8,7 @@ import { useI18n } from '../i18n';
  * 主窗口的搜索页、条目页与 Spotlight 的整页视图都渲染**这同一份**，
  * 保证「为什么看不了」在任何入口都是同一句话、同一个样子。
  */
-export const KbUnavailable: React.FC<{ wikiEnabled?: boolean; className?: string }> = ({
+export const KbUnavailable: React.FC<{ className?: string }> = ({
   className = '',
 }) => {
   const { t } = useI18n();

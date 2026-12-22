@@ -22,8 +22,6 @@ export interface WikiSearchTab extends PanelTabBase {
 export interface WikiArticleTab extends PanelTabBase {
   kind: 'wiki-article';
   title: string;
-  /** 引用胶囊携带的 RAG 注入原文（纯本地数据，与服务是否可用无关） */
-  injected?: string | null;
 }
 
 export interface RawTextTab extends PanelTabBase {

@@ -419,9 +419,9 @@ export const SpotlightView: React.FC = () => {
     page.open({ kind: 'wiki-search', key: 'search' });
   };
 
-  const openWikiArticlePage = (title: string, injected?: string | null) => {
+  const openWikiArticlePage = (title: string) => {
     ensurePageExpanded();
-    page.open({ kind: 'wiki-article', key: `article:${title}`, title, injected: injected ?? null });
+    page.open({ kind: 'wiki-article', key: `article:${title}`, title });
   };
 
   const openRawTextPage = (messageId: string, content: string) => {
@@ -472,7 +472,6 @@ export const SpotlightView: React.FC = () => {
     <SpotlightPageLayer
       stack={page.stack}
       kbReady={kbReady}
-      wikiEnabled={wikiStatus.enabled}
       onOpenArticle={(title) => openWikiArticlePage(title)}
       onBack={page.back}
       onClose={page.clear}
@@ -1018,7 +1017,7 @@ export const SpotlightView: React.FC = () => {
               <MessageItem
                 key={msg.id}
                 message={msg}
-                onOpenWiki={(title, context) => openWikiArticlePage(title, context ?? null)}
+                onOpenWiki={(title) => openWikiArticlePage(title)}
                 onRetry={handleRetry}
                 onDelete={handleDeleteTurn}
                 retryTargetId={assistantReply?.id}

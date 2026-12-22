@@ -1,4 +1,5 @@
 import { AppSettings, ServerHealthInfo, WikiStatusInfo, AsrServiceConfig, AsrServiceStatus, SubtitleServiceStatus, SubtitleDownloadState, TtsServiceStatus, TtsServiceConfig, TtsDownloadState, OcrServiceStatus, OcrDownloadState, OcrConfig, OcrRecognizeResult, TranslateServiceStatus, TranslateServiceConfigPatch } from '../types/chat';
+import { setWikiTarget } from '../utils/wikiFrame';
 
 async function fetchJson<T>(
   url: string,
@@ -202,7 +203,9 @@ export class WikiAPI {
     try {
       const res = await fetch('/api/wiki/status');
       if (res.ok) {
-        return await res.json();
+        const data: WikiStatusInfo = await res.json();
+        setWikiTarget({ contentId: data.contentId, port: data.port });
+        return data;
       }
     } catch (e) {
       // ignore

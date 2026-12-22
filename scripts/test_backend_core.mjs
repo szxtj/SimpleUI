@@ -579,16 +579,20 @@ await test('17. Unified IdleUnloadController, SingleflightRunner, and Chat Model
 });
 
 await test('18. Knowledge Base file-only selection, standby/offline/online lifecycle, and UI visibility', async () => {
+  const kiwixSrc = fs.readFileSync(path.join(ROOT, 'server/wiki/kiwix_process.js'), 'utf8');
+  assert.doesNotMatch(kiwixSrc, /\/Volumes\/JustinSSD/);
+  assert.match(kiwixSrc, /deriveStatus\(\)/);
+  assert.match(kiwixSrc, /if \(!selected\) return 'standby';/);
+  assert.match(kiwixSrc, /if \(!isValidZimFile\(selected\)\) return 'stopped';/);
+  assert.doesNotMatch(kiwixSrc, /if \(!this\.enabled\)/);
+  assert.match(kiwixSrc, /<language>/);
+
   const wikiSrc = fs.readFileSync(path.join(ROOT, 'server/wiki_service.js'), 'utf8');
-  assert.doesNotMatch(wikiSrc, /\/Volumes\/JustinSSD/);
-  assert.match(wikiSrc, /deriveStatus\(\)/);
-  assert.match(wikiSrc, /if \(!selected\) return 'standby';/);
-  assert.match(wikiSrc, /if \(!isValidZimFile\(selected\)\) return 'stopped';/);
   assert.match(wikiSrc, /data\.clear === true/);
-  assert.doesNotMatch(wikiSrc, /if \(!this\.enabled\)/);
 
   const proxySrc = fs.readFileSync(path.join(ROOT, 'server/proxy.js'), 'utf8');
   assert.match(proxySrc, /wikiService\.deriveStatus\(\)/);
+  assert.doesNotMatch(proxySrc, /\/wiki-content\//);
 
   const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
   assert.doesNotMatch(sessionSrc, /wikiService\.enabled/);
@@ -610,6 +614,154 @@ await test('18. Knowledge Base file-only selection, standby/offline/online lifec
 
   const servicesPanelSrc = fs.readFileSync(path.join(ROOT, 'src/components/settings/ServicesPanel.tsx'), 'utf8');
   assert.match(servicesPanelSrc, /pollTimerRef\.current = setInterval\(\(\) => \{\s*WikiAPI\.getStatus\(\)/);
+});
+
+await test('19. End-to-end Wiki RAG pipeline: modelRef propagation, protocol layer, hyphen titles, case-insensitive suggest, catch return', async () => {
+  const http = await import('http');
+  const { wikiService } = await import(pathToFileURL(path.join(ROOT, 'server/wiki_service.js')).href);
+
+  const capturedPayloads = [];
+  const llmServer = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const payload = JSON.parse(body || '{}');
+      capturedPayloads.push(payload);
+      const userText = payload.messages?.find((m) => m.role === 'user')?.content || '';
+      const reply = userText.includes('候选条目')
+        ? '{"pick": "苹果公司"}'
+        : userText.includes('小米集团')
+        ? '{"target_articles": ["小米集团"]}'
+        : userText.includes('GPT-4')
+        ? '{"target_articles": ["GPT-4"]}'
+        : '{"target_articles": ["苹果"]}';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: `<think>fast</think>${reply}` } }],
+        })
+      );
+    });
+  });
+
+  const kiwixServer = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/suggest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{ kind: 'path', value: 'Python', path: 'Python' }]));
+      return;
+    }
+    const title = decodeURIComponent(u.pathname.split('/').pop() || '');
+    if (req.method === 'HEAD') {
+      if (['小米集团', 'GPT-4', '苹果', '苹果公司'].includes(title)) {
+        res.writeHead(200);
+      } else {
+        res.writeHead(404);
+      }
+      res.end();
+      return;
+    }
+    if (title === '小米集团') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><head><title>小米集团 - 维基百科</title></head><body><div class="mw-parser-output"><p>2024年员工人数为43688名。</p></div></body></html>');
+      return;
+    }
+    if (title === 'GPT-4') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><head><title>GPT-4 - Wikipedia</title></head><body><div class="mw-parser-output"><p>GPT-4 is a multimodal model.</p></div></body></html>');
+      return;
+    }
+    if (title === '苹果') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><head><title>苹果 - 维基百科</title></head><body><script>{"wgCategories":["消歧义"]}</script><div class="mw-parser-output"><ul><li><a title="苹果公司" href="苹果公司">苹果公司</a>：美国科技公司</li></ul></div></body></html>');
+      return;
+    }
+    if (title === '苹果公司') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><head><title>苹果公司 - 维基百科</title></head><body><div class="mw-parser-output"><p>苹果公司总部位于库比蒂诺。</p></div></body></html>');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((r) => llmServer.listen(0, '127.0.0.1', r));
+  await new Promise((r) => kiwixServer.listen(0, '127.0.0.1', r));
+  const llmPort = llmServer.address().port;
+  const kiwixPort = kiwixServer.address().port;
+
+  const prevState = {
+    port: wikiService.port,
+    isOnline: wikiService.isOnline,
+    contentId: wikiService.contentId,
+    currentZimPath: wikiService.currentZimPath,
+  };
+  try {
+    wikiService.port = kiwixPort;
+    wikiService.isOnline = true;
+    wikiService.contentId = 'test_zh_zim';
+    wikiService.currentZimPath = ''; // skip disk exists check in mock
+
+    const qwenRef = { provider: 'local', engine: 'qwen-qa', port: llmPort, model: '/mock/qwen' };
+
+    // 1. Exact article hit (previously threw ReferenceError: modelRef is not defined!)
+    const rag1 = await wikiService.getRagContext('小米集团有多少员工？', undefined, qwenRef);
+    assert.strictEqual(rag1.needsWiki, true);
+    assert.strictEqual(rag1.citations[0].title, '小米集团');
+    assert.match(rag1.promptContext, /43688/);
+
+    // Verify qwen-qa protocol used enable_thinking: false & stream: false & no TTF fields
+    assert.strictEqual(capturedPayloads[0].stream, false);
+    assert.strictEqual(capturedPayloads[0].enable_thinking, false);
+    assert.strictEqual(capturedPayloads[0].chat_template_kwargs, undefined);
+    assert.strictEqual(capturedPayloads[0].reasoning_effort, undefined);
+
+    // 2. Hyphenated title preservation (GPT-4 must NOT become GPT)
+    const rag2 = await wikiService.getRagContext('GPT-4 是什么？', undefined, qwenRef);
+    assert.strictEqual(rag2.needsWiki, true);
+    assert.strictEqual(rag2.citations[0].title, 'GPT-4');
+
+    // 3. Disambiguation hit (previously also threw ReferenceError: modelRef is not defined!)
+    const rag3 = await wikiService.getRagContext('苹果公司在哪？', undefined, qwenRef);
+    assert.strictEqual(rag3.needsWiki, true);
+    assert.strictEqual(rag3.citations[0].title, '苹果公司');
+    assert.match(rag3.promptContext, /库比蒂诺/);
+
+    // 4. Case-insensitive suggest filtering
+    const suggests = await wikiService._suggestTitles(['python']);
+    assert.strictEqual(suggests.length, 1);
+    assert.strictEqual(suggests[0].title, 'Python');
+
+    // 5. Verify session_service RAG catch returns early, passes history/sessionId, and saves ragContext
+    const sessionSrc = fs.readFileSync(path.join(ROOT, 'server/session_service.js'), 'utf8');
+    assert.match(
+      sessionSrc,
+      /this\.broadcast\('turn-finished', \{\s*sessionId,\s*messageId: assistantMessageId,\s*message: finalMsg,\s*\}\);\s*return;\s*\}\s*finally\s*\{\s*unsubscribeStage\(\);/
+    );
+    assert.match(sessionSrc, /historyMessages,\s*sessionId/);
+    assert.match(sessionSrc, /ragContext: ragContextSent/);
+
+    // 6. Verify 3A empty target_articles skips Kiwix lookup cleanly
+    const plannerSrc = fs.readFileSync(path.join(ROOT, 'server/wiki/planner.js'), 'utf8');
+    assert.match(plannerSrc, /MAIN_PLANNER_SYSTEM_EN/);
+    assert.match(plannerSrc, /buildCompactHistory/);
+    const wikiFacadeSrc = fs.readFileSync(path.join(ROOT, 'server/wiki_service.js'), 'utf8');
+    assert.match(wikiFacadeSrc, /if \(targetArticles\.length === 0\)/);
+    assert.match(wikiFacadeSrc, /skipped: true/);
+
+    // 7. Verify 4B raw RAG button in StageLadder reuses onOpenRawText in MessageItem
+    const ladderSrc = fs.readFileSync(path.join(ROOT, 'src/components/StageLadder.tsx'), 'utf8');
+    assert.match(ladderSrc, /data-open-rag-raw="true"/);
+    const msgSrc = fs.readFileSync(path.join(ROOT, 'src/components/MessageItem.tsx'), 'utf8');
+    assert.match(msgSrc, /messageId: `\$\{message\.id\}-rag`/);
+  } finally {
+    wikiService.port = prevState.port;
+    wikiService.isOnline = prevState.isOnline;
+    wikiService.contentId = prevState.contentId;
+    wikiService.currentZimPath = prevState.currentZimPath;
+    await new Promise((r) => llmServer.close(r));
+    await new Promise((r) => kiwixServer.close(r));
+  }
 });
 
 console.log(`\n🎉 All ${passed} backend core regression tests passed!`);
