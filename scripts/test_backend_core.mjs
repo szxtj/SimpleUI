@@ -921,12 +921,13 @@ await test('21. Watershed external engine wiring, protocol, vision guard, and op
   assert.strictEqual(PROVIDER_TO_ENGINE.watershed, 'watershed');
   assert.strictEqual(ENGINE_METADATA.watershed.defaultPort, 1244);
   assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedMaxContext, 16384);
-  assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedExpertPoolMB, 5120);
+  assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedExpertPoolMB, 6144);
   assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedKeepWarm, true);
   assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedKvHalf, true);
   assert.ok(!ALL_ENGINES.includes('mference'));
   assert.strictEqual(DEFAULT_MODEL_CONFIG.engine, 'qwen-qa');
   assert.ok(fs.existsSync(path.join(ROOT, 'server/watershed_server.sh')));
+  assert.match(fs.readFileSync(path.join(ROOT, 'server/watershed_server.sh'), 'utf8'), /Q4G_POOL_NOCACHE/);
   assert.ok(!fs.existsSync(path.join(ROOT, 'server/mference_server.sh')));
 
   const { resolveWireModel, applyThinkingProtocol } = await import(

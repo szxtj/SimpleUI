@@ -130,7 +130,7 @@ SimpleUI 使用本地 Kiwix ZIM 构建端到端离线知识库。核心原则是
 - **统一协议层与精准上下文预算**：
   - `server/model_protocol.js` 统一处理五个模型的 `model` 线缆字段与思考开关协议（兼容 `mlx-vlm`、`mlx-lm`、Watershed、TTF 与 DeepSeek），供对话与翻译详解复用。
   - `server/context_budget.js` 实现五源隔离的 token EMA 校准（仅在无引用且无图片的干净轮次更新）、视觉能力感知的图片 token 计费、滑动窗口裁剪、RAG 上下文截断与单轮溢出拦截；输入区 `ContextRing` 以扣除输出预留后的可用输入预算（`maxContext - maxTokens`）为准。
-- **Watershed（外置 Qwen4 35B-A3B）**：支持将运行时与量化权重放在外置 SSD 上运行（默认端口 `1244`、16K 上下文、`--keep-warm --kv-half --expert-pool-mb 5120` 调优参数），启动脚本自动生成并持久化本地鉴权 API Key（`0600`），仅支持纯文本推理，并采用官方推荐的非思考默认采样参数。
+- **Watershed（外置 Qwen4 35B-A3B）**：支持将运行时与量化权重放在外置 SSD 上运行（默认端口 `1244`、16K 上下文、`Q4G_POOL_NOCACHE=1`、`--keep-warm --kv-half --expert-pool-mb 6144` 调优参数），启动脚本自动生成并持久化本地鉴权 API Key（`0600`），仅支持纯文本推理，并采用官方推荐的非思考默认采样参数。
 - **Maple MLX 与 Qwen3.5 9B**：Maple preview 20B-A1B（权重约 5.31 GB）与 Qwen3.5 9B（权重约 5.95 GB，含视觉塔，经 `mlx-vlm` 提供接口、默认不推理）均在设置面板内一键下载并支持一键卸载；运行时随 App 分发，不提供路径选择。
 - **DeepSeek 官方 API**：作为一等 Provider 独立管理 API Key、Base URL 与模型，确认连通后同样点亮绿灯，并针对官方缓存行为做上下文修剪；默认采样参数与各引擎官方推荐一致，最大生成长度恒为上下文的 50%。
 - Maple 的 Flash head 默认**关闭**：该开关需与权重配套，对当前发布的 2-bit 权重开启会导致输出异常（token 级抄写错误），宁慢勿错。

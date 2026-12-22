@@ -130,7 +130,7 @@ Query
 - **Shared protocol layer & isolated context budgeting**:
   - `server/model_protocol.js` unifies wire model resolution and thinking toggles across all five Chat Models (compatible with `mlx-vlm`, `mlx-lm`, Watershed, TTF, and DeepSeek; shared by chat and Translate Detail mode).
   - `server/context_budget.js` provides per-provider EMA token calibration, vision-aware image token accounting, sliding-window pruning, RAG truncation, and single-turn overflow guards.
-- **Watershed (external Qwen4 35B-A3B)**: runs both the runtime and quantized weights from an external SSD (default port `1244`, 16K context, tuned with `--keep-warm --kv-half --expert-pool-mb 5120`), generates and persists a local `0600` bearer API key, operates as text-only, and ships official non-thinking sampling defaults.
+- **Watershed (external Qwen4 35B-A3B)**: runs both the runtime and quantized weights from an external SSD (default port `1244`, 16K context, tuned with `Q4G_POOL_NOCACHE=1` and `--keep-warm --kv-half --expert-pool-mb 6144`), generates and persists a local `0600` bearer API key, operates as text-only, and ships official non-thinking sampling defaults.
 - **Maple MLX & Qwen3.5 9B**: Maple Preview 20B-A1B (~5.31 GB) and Qwen3.5 9B (~5.95 GB, with vision tower via `mlx-vlm`) support one-click download and uninstall inside Settings; runtimes are bundled with no path picker.
 - **DeepSeek official API**: first-class provider with connectivity verification (green dot when online) and batch context trimming for prompt-cache hits. Max completion tokens are always 50% of the context window.
 - Maple's Flash head defaults to **off**: enabling it on the released 2-bit weights causes token-level corruption. Correctness over speed.

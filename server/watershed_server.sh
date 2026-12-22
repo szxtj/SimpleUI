@@ -9,7 +9,8 @@
 
 PORT="${WATERSHED_PORT:-1244}"
 MAX_CONTEXT="${WATERSHED_MAX_CONTEXT:-16384}"
-EXPERT_POOL_MB="${WATERSHED_EXPERT_POOL_MB:-5120}"
+EXPERT_POOL_MB="${WATERSHED_EXPERT_POOL_MB:-6144}"
+POOL_NOCACHE="${Q4G_POOL_NOCACHE:-1}"
 IO_THREADS="${WATERSHED_IO_THREADS:-0}"
 KEEP_WARM="${WATERSHED_KEEP_WARM:-1}"
 KV_HALF="${WATERSHED_KV_HALF:-1}"
@@ -120,10 +121,10 @@ start() {
     echo "   ├─ 上下文: $MAX_CONTEXT"
     echo "   ├─ 专家池: ${EXPERT_POOL_MB} MB"
     echo "   ├─ IO 线程: $IO_THREADS"
-    echo "   ├─ Keep-Warm: $KEEP_WARM · KV-Half: $KV_HALF"
+    echo "   ├─ Keep-Warm: $KEEP_WARM · KV-Half: $KV_HALF · NoCache: $POOL_NOCACHE"
     echo "   └─ 模型路径: $model_path"
 
-    nohup "$BINARY" "${args[@]}" > "$LOG_FILE" 2>&1 &
+    nohup env Q4G_POOL_NOCACHE="$POOL_NOCACHE" "$BINARY" "${args[@]}" > "$LOG_FILE" 2>&1 &
     local pid=$!
     echo "$pid" > "$PID_FILE"
 

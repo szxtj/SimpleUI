@@ -228,7 +228,7 @@ export const ChatModelAdvancedDrawer: React.FC<ChatModelAdvancedDrawerProps> = (
                         min={0}
                         max={16384}
                         step={512}
-                        value={watershedExpertPoolMB ?? 5120}
+                        value={watershedExpertPoolMB ?? 6144}
                         onChange={(e) => onWatershedExpertPoolMBChange?.(Math.max(0, Number(e.target.value) || 0))}
                         className={`${fieldCls} font-mono`}
                       />

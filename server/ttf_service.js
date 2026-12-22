@@ -196,7 +196,7 @@ export const DEFAULT_MODEL_CONFIG = {
   watershedProjectDir: defaultWatershedDir,
   watershedPort: 1244,
   watershedMaxContext: 16384,
-  watershedExpertPoolMB: 5120,
+  watershedExpertPoolMB: 6144,
   watershedIoThreads: 0,
   watershedKeepWarm: true,
   watershedKvHalf: true,
@@ -235,7 +235,7 @@ const ENUMS = {
   maxContext: [4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144],
   // Watershed (Qwen4-35B-A3B)
   watershedMaxContext: [8192, 16384, 32768],
-  watershedExpertPoolMB: [0, 1024, 2048, 3072, 4096, 5120, 6144],
+  watershedExpertPoolMB: [0, 1024, 2048, 3072, 4096, 5120, 6144, 7168],
   watershedIoThreads: [0, 4, 8, 12, 16],
   // Maple MLX（mlx_lm.server 只接受生成参数，没有上下文/专家槽概念）
   maplePromptCacheSize: [1, 2, 4, 8, 16],
@@ -701,7 +701,7 @@ class TtfService {
         WATERSHED_MODEL_PATH: modelPath,
         WATERSHED_PORT: String(this.config.watershedPort || 1244),
         WATERSHED_MAX_CONTEXT: String(this.config.watershedMaxContext || 16384),
-        WATERSHED_EXPERT_POOL_MB: String(this.config.watershedExpertPoolMB ?? 5120),
+        WATERSHED_EXPERT_POOL_MB: String(this.config.watershedExpertPoolMB ?? 6144),
         WATERSHED_IO_THREADS: String(this.config.watershedIoThreads ?? 0),
         WATERSHED_KEEP_WARM: this.config.watershedKeepWarm !== false ? '1' : '0',
         WATERSHED_KV_HALF: this.config.watershedKvHalf !== false ? '1' : '0',

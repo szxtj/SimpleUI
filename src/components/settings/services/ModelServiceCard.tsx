@@ -563,7 +563,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
             engine,
             watershedPort,
             watershedMaxContext: finalWatershed.maxContext,
-            watershedExpertPoolMB: Math.max(0, Number(svcForm.watershedExpertPoolMB ?? 5120)),
+            watershedExpertPoolMB: Math.max(0, Number(svcForm.watershedExpertPoolMB ?? 6144)),
             watershedIoThreads: Math.max(0, Number(svcForm.watershedIoThreads ?? 0)),
             watershedKeepWarm: svcForm.watershedKeepWarm !== false,
             watershedKvHalf: svcForm.watershedKvHalf !== false,
@@ -666,7 +666,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
             processChanged =
               Number(prev.watershedPort ?? DEFAULT_PORTS.watershed) !== patch.watershedPort ||
               Number(prev.watershedMaxContext ?? 16384) !== patch.watershedMaxContext ||
-              Number(prev.watershedExpertPoolMB ?? 5120) !== patch.watershedExpertPoolMB ||
+              Number(prev.watershedExpertPoolMB ?? 6144) !== patch.watershedExpertPoolMB ||
               Number(prev.watershedIoThreads ?? 0) !== patch.watershedIoThreads ||
               Boolean(prev.watershedKeepWarm !== false) !== Boolean(patch.watershedKeepWarm) ||
               Boolean(prev.watershedKvHalf !== false) !== Boolean(patch.watershedKvHalf) ||
@@ -731,7 +731,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         ...prev,
         watershedPort: DEFAULT_PORTS.watershed,
         watershedMaxContext: 16384,
-        watershedExpertPoolMB: 5120,
+        watershedExpertPoolMB: 6144,
         watershedIoThreads: 0,
         watershedKeepWarm: true,
         watershedKvHalf: true,
@@ -1252,7 +1252,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         onIdleUnloadMinChange={(val) => setSvcForm((prev) => ({ ...prev, idleUnloadMin: val }))}
         watershedReasoningEffort={watershedConfig.reasoningEffort}
         onWatershedReasoningEffortChange={(val) => setWatershedConfig((prev) => ({ ...prev, reasoningEffort: val }))}
-        watershedExpertPoolMB={Number(svcForm.watershedExpertPoolMB ?? 5120)}
+        watershedExpertPoolMB={Number(svcForm.watershedExpertPoolMB ?? 6144)}
         onWatershedExpertPoolMBChange={(val) => setSvcForm((prev) => ({ ...prev, watershedExpertPoolMB: val }))}
         watershedIoThreads={Number(svcForm.watershedIoThreads ?? 0)}
         onWatershedIoThreadsChange={(val) => setSvcForm((prev) => ({ ...prev, watershedIoThreads: val }))}
