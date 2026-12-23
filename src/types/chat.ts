@@ -254,7 +254,7 @@ export interface TranslateServiceConfigPatch {
 }
 
 export interface AppSettings {
-  apiProvider?: ApiProvider;    // 'ttf' | 'mference' | 'maple' | 'qwen-qa' | 'deepseek' | 'local'
+  apiProvider?: ApiProvider;    // 'ttf' | 'watershed' | 'maple' | 'qwen-qa' | 'deepseek' | 'local'
 
   // 五套独立存储的模型配置
   ttfConfig?: TtfProviderConfig;

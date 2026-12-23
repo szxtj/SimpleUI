@@ -16,7 +16,7 @@ KEEP_WARM="${WATERSHED_KEEP_WARM:-1}"
 KV_HALF="${WATERSHED_KV_HALF:-1}"
 API_KEY="${WATERSHED_API_KEY:-}"
 
-DEFAULT_DIR="/Volumes/JustinSSD/watershed-next"
+DEFAULT_DIR="$HOME/watershed-next"
 WATERSHED_DIR="${WATERSHED_DIR:-$DEFAULT_DIR}"
 
 if [[ "$WATERSHED_DIR" == ~* ]]; then

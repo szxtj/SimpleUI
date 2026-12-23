@@ -3,7 +3,7 @@
 # ==============================================================================
 # 📖 Qwen 3.5 9B 问答引擎运行时脚本（mlx-vlm OpenAI 兼容服务 · 支持图片输入）
 #
-# 与 ttf_server.sh / mference_server.sh / maple_mlx_server.sh 同一套「受管服务」约定：
+# 与 ttf_server.sh / watershed_server.sh / maple_mlx_server.sh 同一套「受管服务」约定：
 #   start / stop / restart / status / logs / help
 #
 # 定位：基础模型服务的第 4 个选项 —— **通用问答 + 图片理解，默认不推理**。

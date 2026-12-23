@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Server,
   Check,
+  X,
+  Circle,
   FolderOpen,
   ExternalLink,
   Eye,
@@ -55,7 +57,7 @@ import { ChatModelAdvancedDrawer } from './ChatModelAdvancedDrawer';
 const ACCENT = SETTINGS_TAB_ACCENTS['svc-model'];
 
 const SVC_DEFAULT_PROJECT_DIR = '~/turbo-fieldfare';
-const SVC_DEFAULT_WATERSHED_DIR = '/Volumes/JustinSSD/watershed-next';
+const SVC_DEFAULT_WATERSHED_DIR = '~/watershed-next';
 const DEFAULT_PORTS: Record<Exclude<ActiveChatProvider, 'deepseek'>, number> = {
   ttf: 1235,
   watershed: 1245,
@@ -105,6 +107,12 @@ function openExternalUrl(url?: string | null) {
   ).webkit?.messageHandlers?.openExternal;
   if (bridge) bridge.postMessage(url);
   else window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+function formatRepoLabel(url?: string | null): string {
+  if (!url) return 'GitHub';
+  const match = url.match(/github\.com\/([^/]+\/[^/?#]+)/i);
+  return match ? match[1] : url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
 }
 
 function formatDownloadMeta(
@@ -608,7 +616,7 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
         } else {
           // 切到本地：先同步配置；
           // 托管按需引擎（maple / qwen-qa）仅停旧腾显存并进入 standby 待命，首条消息时按需唤醒；
-          // 外部引擎（ttf / mference）就绪则立即关旧启新。
+          // 外部引擎（ttf / watershed）就绪则立即关旧启新。
           const targetEngine = PROVIDER_TO_ENGINE[viewingProvider];
           const isManagedOnDemand = targetEngine === 'maple-mlx' || targetEngine === 'qwen-qa';
           const patch = buildLocalPatch(targetEngine);
@@ -886,14 +894,13 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                 <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                   {t('deepseekApiKeyLabel')}
                 </label>
-                <a
-                  href="https://platform.deepseek.com"
-                  target="_blank"
-                  rel="noreferrer"
-                  className={`text-[10px] ${palette.text} hover:underline`}
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl('https://platform.deepseek.com')}
+                  className={`text-[10px] ${palette.text} hover:underline cursor-pointer`}
                 >
                   platform.deepseek.com ↗
-                </a>
+                </button>
               </div>
               <div className="flex gap-2">
                 <div className="relative flex-1">
@@ -1063,53 +1070,120 @@ export const ModelServiceCard: React.FC<ModelServiceCardProps> = ({
                 {isWatershed ? svcWatershedProjectDir : svcProjectDir}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen(true)}
-              className="text-[10px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 underline-offset-2 hover:underline flex-shrink-0 cursor-pointer"
-            >
-              {t('chatModelEditDir')}
-            </button>
+            <div className="flex items-center gap-2.5 flex-shrink-0">
+              {viewingLocalStatus?.projectUrl && (
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(viewingLocalStatus.projectUrl)}
+                  title={viewingLocalStatus.projectUrl}
+                  className={`inline-flex items-center gap-0.5 text-[10px] ${palette.text} hover:underline cursor-pointer`}
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>GitHub</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen(true)}
+                className="text-[10px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 underline-offset-2 hover:underline cursor-pointer"
+              >
+                {t('chatModelEditDir')}
+              </button>
+            </div>
           </div>
         ) : (
-          <div className="space-y-2">
-            <div className="text-[11px] text-amber-700 dark:text-amber-400">
-              {viewingLocalStatus && !viewingLocalStatus.checks.repo
-                ? t('modelServiceCheckRepo')
-                : viewingLocalStatus && !viewingLocalStatus.checks.binary
-                ? t('modelServiceCheckBinary')
-                : t('modelServiceCheckModel')}
+          <div className="space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[11px] text-zinc-600 dark:text-zinc-300 leading-snug">
+                {isWatershed
+                  ? t('chatModelExternalHintWatershed')
+                  : t('chatModelExternalHintTTF')}
+              </span>
+              {viewingLocalStatus?.projectUrl && (
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(viewingLocalStatus.projectUrl)}
+                  title={viewingLocalStatus.projectUrl}
+                  className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${palette.text} hover:underline cursor-pointer flex-shrink-0`}
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>{formatRepoLabel(viewingLocalStatus.projectUrl)}</span>
+                </button>
+              )}
             </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={isWatershed ? svcWatershedProjectDir : svcProjectDir}
-                onChange={(e) => {
-                  if (isWatershed) setSvcWatershedProjectDir(e.target.value);
-                  else setSvcProjectDir(e.target.value);
-                }}
-                placeholder={isWatershed ? SVC_DEFAULT_WATERSHED_DIR : SVC_DEFAULT_PROJECT_DIR}
-                className={`flex-1 bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] font-mono focus:outline-none ${palette.focus}`}
-              />
-              <button
-                type="button"
-                onClick={handleBrowseDirectory}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 border border-black/10 dark:border-white/10 text-[11px] font-medium transition-all cursor-pointer flex-shrink-0"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-zinc-500" />
-                <span>{t('modelServicePathBrowse')}</span>
-              </button>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                {
+                  key: 'repo',
+                  ok: Boolean(viewingLocalStatus?.checks?.repo),
+                  autoBuild: false,
+                  label: t('chatModelExternalCheckRepo'),
+                },
+                {
+                  key: 'binary',
+                  ok: Boolean(viewingLocalStatus?.checks?.binary),
+                  autoBuild: true,
+                  label: viewingLocalStatus?.checks?.binary
+                    ? t('chatModelExternalCheckBinary')
+                    : t('chatModelExternalCheckBinaryAuto'),
+                },
+                {
+                  key: 'model',
+                  ok: Boolean(viewingLocalStatus?.checks?.model),
+                  autoBuild: false,
+                  label: t('chatModelExternalCheckModel'),
+                },
+              ].map((item) => (
+                <span
+                  key={item.key}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] ${
+                    item.ok
+                      ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                      : item.autoBuild
+                      ? 'border-black/10 dark:border-white/10 bg-black/[0.03] dark:bg-white/[0.04] text-zinc-500 dark:text-zinc-400'
+                      : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                  }`}
+                >
+                  {item.ok ? (
+                    <Check className="w-3 h-3 flex-shrink-0" />
+                  ) : item.autoBuild ? (
+                    <Circle className="w-2.5 h-2.5 flex-shrink-0" />
+                  ) : (
+                    <X className="w-3 h-3 flex-shrink-0" />
+                  )}
+                  <span>{item.label}</span>
+                </span>
+              ))}
             </div>
-            {viewingLocalStatus?.projectUrl && (
-              <button
-                type="button"
-                onClick={() => openExternalUrl(viewingLocalStatus.projectUrl)}
-                className={`inline-flex items-center gap-1 text-[11px] ${palette.text} hover:underline cursor-pointer`}
-              >
-                <ExternalLink className="w-3 h-3" />
-                <span>{t('modelServiceOpenProjectPage')}</span>
-              </button>
-            )}
+
+            <div className="space-y-1">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={isWatershed ? svcWatershedProjectDir : svcProjectDir}
+                  onChange={(e) => {
+                    if (isWatershed) setSvcWatershedProjectDir(e.target.value);
+                    else setSvcProjectDir(e.target.value);
+                  }}
+                  placeholder={isWatershed ? SVC_DEFAULT_WATERSHED_DIR : SVC_DEFAULT_PROJECT_DIR}
+                  className={`flex-1 bg-white dark:bg-[#202127] border border-black/10 dark:border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-[#1f2328] dark:text-[#e2e5eb] font-mono focus:outline-none ${palette.focus}`}
+                />
+                <button
+                  type="button"
+                  onClick={handleBrowseDirectory}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 border border-black/10 dark:border-white/10 text-[11px] font-medium transition-all cursor-pointer flex-shrink-0"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>{t('modelServicePathBrowse')}</span>
+                </button>
+              </div>
+              <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                {isWatershed
+                  ? t('chatModelExternalPathHintWatershed')
+                  : t('chatModelExternalPathHintTTF')}
+              </div>
+            </div>
           </div>
         )}
       </div>

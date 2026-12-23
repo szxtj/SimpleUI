@@ -47,7 +47,7 @@ export function resolveWireModel(providerOrEngine, requestedModelId = '', ttfSer
  *  - deepseek: thinking.type = 'enabled'|'disabled' (+ reasoning_effort: low|high|max)
  *  - qwen-qa (mlx_vlm.server): 仅认顶层 enable_thinking 布尔值（不认 reasoning_effort）
  *  - maple (mlx_lm.server): 模板写死 <think>，不发思考控制字段
- *  - ttf / mference: chat_template_kwargs.enable_thinking + reasoning_effort
+ *  - ttf / watershed: chat_template_kwargs.enable_thinking + reasoning_effort
  */
 export function applyThinkingProtocol(
   payload,

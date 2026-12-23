@@ -528,7 +528,7 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
   const usedTokens = (isGenerating && currentLiveTokens !== undefined) ? currentLiveTokens : persistentHistoryTokens;
 
   // 切到不支持视觉的引擎时清空已贴图（与浮窗 Spotlight 同一判定源：
-  // supportsVision —— maple / mference / qwen-qa），避免把 image_url 发给纯文本引擎
+  // supportsVision —— maple / watershed 为纯文本），避免把 image_url 发给纯文本引擎
   useEffect(() => {
     if (!supportsVision(settings.apiProvider) && images.length > 0) {
       setImages([]);

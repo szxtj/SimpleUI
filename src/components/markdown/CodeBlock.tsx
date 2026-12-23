@@ -120,7 +120,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = React.memo(({ language, code,
     }
     // 浏览器里调试时的兜底（真实 App 一定走上面那条）
     const url = URL.createObjectURL(new Blob([code], { type: 'text/html' }));
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 

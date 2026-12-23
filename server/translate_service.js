@@ -582,7 +582,7 @@ class TranslateService {
         stream: false,
         ...params,
       };
-      // 使用共享协议层下发各引擎正确的关闭思考字段（qwen-qa 顶层 enable_thinking，maple 不发，ttf/mference 发 chat_template_kwargs + reasoning_effort）
+      // 使用共享协议层下发各引擎正确的关闭思考字段（qwen-qa 顶层 enable_thinking，maple 不发，ttf/watershed 发 chat_template_kwargs + reasoning_effort）
       applyThinkingProtocol(payload, engine, { enabled: false });
       let res;
       ttfService.beginRequest(engine);

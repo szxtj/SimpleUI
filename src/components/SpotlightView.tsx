@@ -332,9 +332,6 @@ export const SpotlightView: React.FC = () => {
 
     const elapsedMs = Date.now() - lastActive;
     if (elapsedMs >= resetMinutes * 60 * 1000) {
-      console.log(
-        `[Spotlight] Inactivity timeout (${Math.round(elapsedMs / 1000)}s >= ${resetMinutes * 60}s). Resetting to new chat.`
-      );
       initEmptySession();
     }
   }, [initEmptySession, recordActivity]);

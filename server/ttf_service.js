@@ -10,7 +10,7 @@
 //
 // 运行时依赖：
 //   - TurboFieldfare: ttf_server.sh -> .build/release/TurboFieldfareServer (默认端口 1235)
-//   - Mference: mference_server.sh -> .build/release/MferenceServer (默认端口 1241)
+//   - Watershed: watershed_server.sh -> Packages/WatershedNextCore/.build/release/watershed-next-cli (默认端口 1245)
 //   - Maple MLX: maple_mlx_server.sh -> 独立 Python venv 里的 mlx_lm.server (默认端口 1242)
 //     运行时与权重都由本模块托管（见 maple_download.js），首次使用需在设置面板下载。
 //   - Qwen 3.5 9B: qwen_qa_server.sh -> 随包 TTS/OCR Python 的 mlx_vlm server
@@ -129,7 +129,7 @@ export const ENGINE_METADATA = {
 /** 全部受管引擎（顺序即界面顺序） */
 export const ALL_ENGINES = ['qwen-qa', 'watershed', 'turbo-fieldfare', 'maple-mlx'];
 
-const defaultWatershedDir = '/Volumes/JustinSSD/watershed-next';
+const defaultWatershedDir = path.join(HOME, 'watershed-next');
 
 export function findWatershedModelDir(projectDir) {
   const candidates = [
@@ -436,7 +436,7 @@ class TtfService {
   constructor() {
     this.config = loadStoredConfig();
     this.pendingOp = null; // 'start' | 'stop' | 'restart'
-    this.pendingOpEngine = null; // 'turbo-fieldfare' | 'mference' | null
+    this.pendingOpEngine = null; // 'turbo-fieldfare' | 'watershed' | 'maple-mlx' | 'qwen-qa' | null
     this.lastActionLog = '';
     this.lastActionAt = 0;
     this.watchdog = null;

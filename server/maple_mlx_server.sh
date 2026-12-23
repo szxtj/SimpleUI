@@ -3,7 +3,7 @@
 # ==============================================================================
 # 📖 Maple MLX 运行时管理脚本（mlx-lm OpenAI 兼容服务）
 #
-# 与 ttf_server.sh / mference_server.sh 同一套「受管服务」约定：
+# 与 ttf_server.sh / watershed_server.sh 同一套「受管服务」约定：
 #   start / stop / restart / status / logs / help
 #
 # 运行时与权重都由 SimpleUI 托管：

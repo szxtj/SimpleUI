@@ -620,7 +620,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
     } catch (err) {
       console.warn('Native openImageInPreview failed:', err);
     }
-    window.open(currentUrl, '_blank');
+    window.open(currentUrl, '_blank', 'noopener,noreferrer');
   };
 
   const imageStatsText = [

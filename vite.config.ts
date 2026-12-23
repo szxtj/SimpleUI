@@ -31,7 +31,9 @@ export default defineConfig({
     },
   },
   build: {
-    chunkSizeWarningLimit: 800,
+    // mermaid v12 内置的 elk 布局引擎（elk.bundled.js）是单个不可拆分的懒加载包（~1.48 MB，
+    // 仅在渲染使用 elk 布局的图表时按需加载）；主入口 index-*.js 仅 ~481 kB。
+    chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {
         manualChunks(id) {
