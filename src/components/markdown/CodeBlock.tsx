@@ -222,15 +222,25 @@ export const CodeBlock: React.FC<CodeBlockProps> = React.memo(({ language, code,
           {isPython && (
             <button
               type="button"
-              onClick={handleRunPython}
+              disabled={generating && !isRunning}
+              aria-disabled={(generating && !isRunning) || undefined}
+              onClick={generating && !isRunning ? undefined : handleRunPython}
               className={cx(
-                'flex items-center gap-1.5 py-0.5 rounded transition-colors cursor-pointer',
+                'flex items-center gap-1.5 py-0.5 rounded transition-colors',
                 compact ? 'px-1.5' : 'px-1.5 cq-block-lg:px-2',
-                isRunning
-                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20'
-                  : 'hover:bg-black/5 dark:hover:bg-[#32363e] text-emerald-600 dark:text-emerald-400'
+                generating && !isRunning
+                  ? 'opacity-50 cursor-not-allowed text-emerald-600 dark:text-emerald-400'
+                  : isRunning
+                    ? 'cursor-pointer bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20'
+                    : 'cursor-pointer hover:bg-black/5 dark:hover:bg-[#32363e] text-emerald-600 dark:text-emerald-400'
               )}
-              title={isRunning ? t('cancelRun') : t('runCode')}
+              title={
+                generating && !isRunning
+                  ? t('pythonRunGeneratingHint')
+                  : isRunning
+                    ? t('cancelRun')
+                    : t('runCode')
+              }
             >
               {isRunning ? (
                 <>

@@ -76,6 +76,7 @@ export const ThinkingAccordion: React.FC<ThinkingAccordionProps> = ({
           {displayContent ? (
             <MarkdownRenderer
               content={displayContent}
+              streaming={isThinking}
               className="markdown-thinking text-xs leading-relaxed text-zinc-600 dark:text-zinc-400"
             />
           ) : (

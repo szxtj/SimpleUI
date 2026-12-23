@@ -264,4 +264,67 @@ test("TC-19: Mid-line \\[ ... \\] inside blockquote with trailing text stays val
   assert(out.includes("\n>  显然成立"));
 });
 
+// TC-20: Unclosed streaming fenced code block must remain untouched
+test("TC-20: Unclosed streaming fenced code block is protected from preprocessing", () => {
+  const input = `正在生成代码：
+
+\`\`\`bash
+price=$50
+echo "$HOME"
+# ** not bold **
+echo "\\(x\\) \\[y\\]"
+\\begin{aligned}
+a &= b
+\\end{aligned}`;
+  const out = preprocessMarkdown(input);
+  assert.strictEqual(out, input);
+});
+
+// TC-21: Tilde fenced code blocks (closed and unclosed) are protected
+test("TC-21: Tilde fenced code blocks are protected", () => {
+  const closed = `~~~mermaid
+flowchart TD
+A["$50 ** x **"] --> B["\\(y\\)"]
+~~~`;
+  assert.strictEqual(preprocessMarkdown(closed), closed);
+
+  const open = `~~~html
+<div>$100 ** keep **</div>`;
+  assert.strictEqual(preprocessMarkdown(open), open);
+});
+
+// TC-22: 4-backtick fence containing inner triple backticks is protected as one block
+test("TC-22: 4-backtick fence containing inner triple backticks stays intact", () => {
+  const input = `\`\`\`\`markdown
+示例：
+\`\`\`bash
+echo "$50"
+\`\`\`
+价格是 $50 和 ** 空格 **
+\`\`\`\``;
+  const out = preprocessMarkdown(input);
+  assert.strictEqual(out, input);
+});
+
+// TC-23: Fenced code blocks inside blockquotes (closed, unclosed, and implicit exit)
+test("TC-23: Blockquote fenced code blocks are protected and close on quote exit", () => {
+  const closed = `> \`\`\`mermaid
+> flowchart TD
+> A["$50 ** keep **"] --> B
+> \`\`\``;
+  assert.strictEqual(preprocessMarkdown(closed), closed);
+
+  const open = `> \`\`\`bash
+> price=$50
+> echo "\\(x\\)"`;
+  assert.strictEqual(preprocessMarkdown(open), open);
+
+  const exited = `> \`\`\`bash
+> price=$50
+价格涨到 $100 了。`;
+  const out = preprocessMarkdown(exited);
+  assert(out.includes("> price=$50"), "Inside quote fence must stay untouched");
+  assert(out.includes("价格涨到 \\$100 了。"), "Text after exiting blockquote must be processed normally");
+});
+
 console.log(`\n🎉 All ${passed} unit tests passed successfully!`);

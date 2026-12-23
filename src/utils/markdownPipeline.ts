@@ -346,6 +346,98 @@ export function normalizeBoldSpacing(text: string): string {
   );
 }
 
+function parseFenceLine(line: string): { quoteDepth: number; char: string; len: number; info: string } | null {
+  const cleanLine = line.endsWith('\r') ? line.slice(0, -1) : line;
+  const m = /^((?:[ \t]*>[ \t]?)*) {0,3}(`{3,}|~{3,})(.*)$/.exec(cleanLine);
+  if (!m) return null;
+  const quoteDepth = (m[1].match(/>/g) || []).length;
+  return { quoteDepth, char: m[2][0], len: m[2].length, info: m[3] };
+}
+
+function lineQuoteDepth(line: string): number {
+  const cleanLine = line.endsWith('\r') ? line.slice(0, -1) : line;
+  const m = /^((?:[ \t]*>[ \t]?)*)/.exec(cleanLine);
+  return m ? (m[1].match(/>/g) || []).length : 0;
+}
+
+/**
+ * 保护围栏代码块（含 CommonMark 规范的 ``` / ~~~、3 个及以上定界符、引用块内围栏，
+ * 以及流式输出时尚未闭合的尾部围栏）与行内代码，确保后续货币转义 / LaTeX 规整 / 粗体修剪绝不会改写代码内容。
+ */
+function protectCodeSegments(content: string, codeTokens: string[]): string {
+  const pushToken = (segment: string): string => {
+    codeTokens.push(segment);
+    return `__MD_PROTECTED_CODE_${codeTokens.length - 1}__`;
+  };
+
+  // 先按行扫描围栏代码块（支持已闭合、引用块内与末尾未闭合）
+  const lines = content.split('\n');
+  const out: string[] = [];
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceQuoteDepth = 0;
+  let openLines: string[] | null = null;
+
+  for (const line of lines) {
+    const fence = parseFenceLine(line);
+
+    if (openLines === null) {
+      // 反引号围栏的 info string 不允许再出现反引号（CommonMark）
+      if (fence && !(fence.char === '`' && fence.info.includes('`'))) {
+        fenceChar = fence.char;
+        fenceLen = fence.len;
+        fenceQuoteDepth = fence.quoteDepth;
+        openLines = [line];
+        continue;
+      }
+      out.push(line);
+      continue;
+    }
+
+    // 引用块内的围栏在引用层级回落时隐式闭合（CommonMark），当前行按普通文本继续处理
+    if (fenceQuoteDepth > 0 && lineQuoteDepth(line) < fenceQuoteDepth) {
+      out.push(pushToken(openLines.join('\n')));
+      openLines = null;
+      fenceChar = '';
+      fenceLen = 0;
+      fenceQuoteDepth = 0;
+
+      if (fence && !(fence.char === '`' && fence.info.includes('`'))) {
+        fenceChar = fence.char;
+        fenceLen = fence.len;
+        fenceQuoteDepth = fence.quoteDepth;
+        openLines = [line];
+      } else {
+        out.push(line);
+      }
+      continue;
+    }
+
+    openLines.push(line);
+    if (
+      fence &&
+      fence.quoteDepth === fenceQuoteDepth &&
+      fence.char === fenceChar &&
+      fence.len >= fenceLen &&
+      fence.info.trim() === ''
+    ) {
+      out.push(pushToken(openLines.join('\n')));
+      openLines = null;
+      fenceChar = '';
+      fenceLen = 0;
+      fenceQuoteDepth = 0;
+    }
+  }
+
+  // 末尾尚未闭合的围栏（流式输出中）同样必须整体保护
+  if (openLines !== null) {
+    out.push(pushToken(openLines.join('\n')));
+  }
+
+  // 再保护行内代码（以及单行内联的 ```...```）
+  return out.join('\n').replace(/(```[^\n]*?```|`[^`\n]+`)/g, (match) => pushToken(match));
+}
+
 /**
  * Markdown 全流程预处理主入口
  */
@@ -355,14 +447,8 @@ export function preprocessMarkdown(content: string): string {
   const codeTokens: string[] = [];
   const mathTokens: string[] = [];
 
-  // 阶段 1：保护代码块（```...``` 与 `...`）
-  let protectedContent = content.replace(
-    /(```[\s\S]*?```|`[^`\n]+`)/g,
-    (match) => {
-      codeTokens.push(match);
-      return `__MD_PROTECTED_CODE_${codeTokens.length - 1}__`;
-    }
-  );
+  // 阶段 1：保护代码块（含未闭合流式围栏、~~~ 围栏、行内代码）
+  const protectedContent = protectCodeSegments(content, codeTokens);
 
   // 阶段 2：货币符号智能转义
   let transformed = escapeCurrencyDollars(protectedContent);

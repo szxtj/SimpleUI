@@ -12,6 +12,8 @@ import {
 
 interface MermaidBlockProps {
   code: string;
+  /** 该块围栏尚未闭合（流式输出中）—— 此时锁定源码视图，不调用 mermaid.render() */
+  generating?: boolean;
 }
 
 type Mermaid = typeof import('mermaid')['default'];
@@ -249,16 +251,28 @@ async function getMermaid(isDark: boolean): Promise<Mermaid> {
   return mermaid;
 }
 
-export const MermaidBlock: React.FC<MermaidBlockProps> = React.memo(({ code }) => {
-  const { lang } = useI18n();
-  const [viewMode, setViewMode] = useState<'diagram' | 'code'>('diagram');
+export const MermaidBlock: React.FC<MermaidBlockProps> = React.memo(({ code, generating = false }) => {
+  const { t, lang } = useI18n();
+  const [viewMode, setViewMode] = useState<'diagram' | 'code'>(generating ? 'code' : 'diagram');
   const { copied: copiedSource, flash: flashCopiedSource } = useCopyFeedback();
   const { copied: copiedImage, flash: flashCopiedImage } = useCopyFeedback();
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
   );
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState(false);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasSvgRef = useRef(false);
+  const prevThemeRef = useRef(isDark);
+
+  useEffect(() => {
+    hasSvgRef.current = svgMarkup !== null;
+  }, [svgMarkup]);
+
+  // 该块输出结束 → 自动切图表（用户之后手动点回源码不会被再次拉走：effect 只依赖 generating）
+  useEffect(() => {
+    if (!generating) setViewMode('diagram');
+  }, [generating]);
 
   // 每次渲染用独立 id：mermaid 生成的 marker/style 全部以该 id 派生，
   // 同一页多张图（或同一张图多次重渲染）不会出现重复 DOM id。
@@ -277,6 +291,27 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = React.memo(({ code }) =
   }, []);
 
   useEffect(() => {
+    // 生成中不调用 mermaid.render()：半截语法会在「图表/源码」之间反复闪烁并白耗 CPU
+    if (generating) {
+      setSvgMarkup(null);
+      setRenderError(false);
+      prevThemeRef.current = isDark;
+      return;
+    }
+
+    if (!code.trim()) {
+      setSvgMarkup(null);
+      setRenderError(false);
+      prevThemeRef.current = isDark;
+      return;
+    }
+
+    const themeChanged = prevThemeRef.current !== isDark;
+    prevThemeRef.current = isDark;
+    // 首次渲染（对话流式结束 / 打开消息）与主题切换立即执行；
+    // 已渲染图表的实时编辑（Markdown 编辑器）防抖 180ms，避免每次按键都触发重绘
+    const delayMs = hasSvgRef.current && !themeChanged ? 180 : 0;
+
     let alive = true;
     const seq = ++renderSeq.current;
     const renderId = `mermaid-${blockId}-${seq}`;
@@ -287,24 +322,40 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = React.memo(({ code }) =
         mermaid = await getMermaid(isDark);
       } catch (e) {
         console.error('Failed to load mermaid:', e);
-        if (alive) setSvgMarkup(null);
+        if (alive) {
+          setRenderError(true);
+          if (!hasSvgRef.current) setSvgMarkup(null);
+        }
         return;
       }
       try {
         const { svg } = await mermaid.render(renderId, code);
-        // 只接受最后一次渲染的结果：代码在流式增长时，先发起的渲染可能后返回
-        if (alive) setSvgMarkup(svg);
+        // 只接受最后一次渲染的结果：代码或主题变化时，先发起的渲染可能后返回
+        if (alive) {
+          setSvgMarkup(svg);
+          setRenderError(false);
+        }
       } catch {
-        // 语法不完整或不受支持：交回源码视图（与既有的代码框降级路径一致）
-        if (alive) setSvgMarkup(null);
+        // 实时编辑出现临时语法错误时保留上一帧有效图表避免闪烁；
+        // 尚无有效图表（如对话里加载的语法错误块）则停留在源码视图
+        if (alive) {
+          setRenderError(true);
+          if (!hasSvgRef.current) setSvgMarkup(null);
+        }
       }
     };
 
-    void run();
+    const timer = delayMs > 0 ? window.setTimeout(() => void run(), delayMs) : null;
+    if (timer === null) {
+      void run();
+    }
     return () => {
       alive = false;
+      if (timer !== null) window.clearTimeout(timer);
     };
-  }, [code, isDark, blockId]);
+  }, [code, isDark, blockId, generating]);
+
+  const effectiveView: 'diagram' | 'code' = !generating && svgMarkup ? viewMode : 'code';
 
   const handleCopySource = async () => {
     try {
@@ -382,19 +433,31 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = React.memo(({ code }) =
       <BlockHeader
         label="MERMAID"
         leading={
-          svgMarkup ? (
-            <SegmentedToggle
-              options={[
-                { value: 'diagram', label: isEn ? 'Diagram' : '图表', icon: <Eye className="w-3 h-3" /> },
-                { value: 'code', label: isEn ? 'Code' : '源码', icon: <Code2 className="w-3 h-3" /> },
-              ]}
-              value={viewMode}
-              onChange={(v) => setViewMode(v as 'diagram' | 'code')}
-            />
+          generating || svgMarkup ? (
+            <div className="flex items-center gap-1.5">
+              <SegmentedToggle
+                options={[
+                  { value: 'diagram', label: isEn ? 'Diagram' : '图表', icon: <Eye className="w-3 h-3" /> },
+                  { value: 'code', label: isEn ? 'Code' : '源码', icon: <Code2 className="w-3 h-3" /> },
+                ]}
+                value={effectiveView}
+                onChange={(v) => setViewMode(v as 'diagram' | 'code')}
+                disabled={generating}
+                disabledHint={t('mermaidGeneratingHint')}
+              />
+              {renderError && effectiveView === 'diagram' && (
+                <span
+                  title={t('mermaidSyntaxStaleHint')}
+                  className="px-1.5 py-[1px] rounded text-[10px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 whitespace-nowrap"
+                >
+                  {t('mermaidSyntaxStale')}
+                </span>
+              )}
+            </div>
           ) : undefined
         }
       >
-        {svgMarkup && (
+        {effectiveView === 'diagram' && (
           <ToolButton
             icon={
               copiedImage ? (
@@ -426,7 +489,7 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = React.memo(({ code }) =
       </BlockHeader>
 
       {/* Body: Rendered SVG Diagram or Selectable Raw Code */}
-      {svgMarkup && viewMode === 'diagram' ? (
+      {effectiveView === 'diagram' && svgMarkup ? (
         <div
           ref={svgContainerRef}
           className="mermaid-diagram p-4 overflow-x-auto overflow-y-hidden flex justify-center items-center bg-white dark:bg-[#1a1b1e]"
