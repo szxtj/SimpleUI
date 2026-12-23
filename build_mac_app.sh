@@ -1,33 +1,29 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 unset NODE_OPTIONS
-REAL_HOME="$(dscl . -read /Users/$(id -un) NFSHomeDirectory 2>/dev/null | awk '{print $2}' || echo "$HOME")"
-[ -z "$REAL_HOME" ] && REAL_HOME="$HOME"
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_ROOT"
 
-# 安全删除：真实 Mac 上直接 rm -rf（即真正删除）；若被运行环境的安全删除策略拦截
-#（返回非零），回退到 mv 到带时间戳的临时目录，保证「一键打包」在受限环境下也不中断。
+# Fall back to moving into /tmp when rm -rf is blocked by a restricted environment.
 safe_remove() {
   local target="$1"
   [ ! -e "$target" ] && return 0
   if rm -rf "$target" 2>/dev/null; then
     return 0
   fi
-  local ts; ts="$(date +%s)"
-  local dest="/tmp/simpleui_stale_${ts}/$(basename "$target")"
+  local dest="/tmp/simpleui_stale_$(date +%s)/$(basename "$target")"
   mkdir -p "$(dirname "$dest")"
   if mv -f "$target" "$dest" 2>/dev/null; then
-    echo "  · 安全删除被拦截，已转存至: $dest"
+    echo "  warn: moved $target -> $dest" >&2
   else
-    echo "  ⚠ 无法移除 $target，继续（如已存在会被后续步骤覆盖）"
+    echo "  warn: failed to remove $target" >&2
   fi
 }
 
-# macOS APFS 写时复制（Copy-on-Write / clonefile）：优先克隆，零物理磁盘重复占用，回退到普通 cp
+# Prefer APFS copy-on-write cloning (clonefile) when supported.
 copy_item() {
   local src="$1"
   local dst="$2"
@@ -37,34 +33,25 @@ copy_item() {
   cp -R "$src" "$dst"
 }
 
-# 构建前自动清扫打包历史遗留的临时目录碎片
 rm -rf /tmp/simpleui_stale_* 2>/dev/null || true
 
 APP_NAME="SimpleUI"
-BUNDLE_NAME="SimpleUI.app"
+BUNDLE_NAME="${APP_NAME}.app"
 BUILD_DIR="$PROJECT_ROOT/build"
 APP_DIR="$BUILD_DIR/$BUNDLE_NAME"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-echo "=========================================================="
-echo "  🚀 正在构建 $APP_NAME 原生 macOS 桌面应用 (ARM64)"
-echo "=========================================================="
-
-# 1. 编译前端静态资源
-echo "[1/4] 编译前端 Web 界面..."
+echo "[1/4] Build frontend"
 safe_remove "dist/assets"
 npm run build
 
-# 2. 准备 App Bundle 目录结构
-echo "[2/4] 创建应用包目录结构..."
+echo "[2/4] Prepare app bundle"
 safe_remove "$APP_DIR"
-mkdir -p "$MACOS_DIR"
-mkdir -p "$RESOURCES_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-# 3. 编译 Swift 原生源码
-echo "[3/4] 编译 Swift 原生双窗口应用..."
+echo "[3/4] Compile native app and bundle runtimes"
 swiftc -O \
     -target arm64-apple-macos15.0 \
     -framework Cocoa \
@@ -105,8 +92,6 @@ swiftc -O \
     mac_app/src/OCRManager.swift \
     -o "$MACOS_DIR/SimpleUI"
 
-# 编译字幕 CoreML helper（SaT 断句）
-echo "  · 编译字幕 CoreML helper..."
 mkdir -p "bin" "$RESOURCES_DIR/bin"
 swiftc -O \
     -target arm64-apple-macos15.0 \
@@ -117,8 +102,6 @@ swiftc -O \
 chmod +x "bin/subtitle_ml_helper"
 copy_item "bin/subtitle_ml_helper" "$RESOURCES_DIR/bin/subtitle_ml_helper"
 
-# 编译 PDF 文本抽取 helper（文件夹检索逐页取文，PDFKit 的中文文本层最干净）
-echo "  · 编译 PDF 文本抽取 helper..."
 swiftc -O \
     -target arm64-apple-macos15.0 \
     -framework PDFKit \
@@ -128,76 +111,61 @@ swiftc -O \
 chmod +x "bin/pdftext"
 copy_item "bin/pdftext" "$RESOURCES_DIR/bin/pdftext"
 
-# 拷贝资源
 cp mac_app/Resources/Info.plist "$CONTENTS_DIR/Info.plist"
-if [ -f "mac_app/Resources/AppIcon.icns" ]; then
-    cp mac_app/Resources/AppIcon.icns "$RESOURCES_DIR/AppIcon.icns"
-fi
-if [ -f "mac_app/Resources/StatusBarIcon.png" ]; then
-    cp mac_app/Resources/StatusBarIcon.png "$RESOURCES_DIR/StatusBarIcon.png"
-fi
-if [ -f "mac_app/Resources/StatusBarIcon.svg" ]; then
-    cp mac_app/Resources/StatusBarIcon.svg "$RESOURCES_DIR/StatusBarIcon.svg"
-fi
+for res in AppIcon.icns StatusBarIcon.png StatusBarIcon.svg; do
+    if [ -f "mac_app/Resources/$res" ]; then
+        cp "mac_app/Resources/$res" "$RESOURCES_DIR/$res"
+    fi
+done
 if [ -d "bin/kiwix" ]; then
-    mkdir -p "$RESOURCES_DIR/bin"
     copy_item "bin/kiwix" "$RESOURCES_DIR/bin/"
 fi
 
-# 清理旧架构遗留的 subtitle_stream_asr 二进制（现已统一由 bin/audiocpp/bin/audiocpp_server 承载 Confucius4-R2T2）
-safe_remove "bin/subtitle_stream_asr"
-safe_remove "$RESOURCES_DIR/bin/subtitle_stream_asr"
-
-# 随包分发字幕第 3 级神经机器翻译所需的自包含 llama-server 运行时（bin/llama/bin + bin/llama/lib，
-# 所有 ggml 后端库均直接链接并重定位为 @loader_path/../lib/...）。
 ensure_llama_runtime() {
   local RUNTIME="bin/llama"
   local BIN="$RUNTIME/bin/llama-server"
 
   if [ ! -x "$BIN" ]; then
-    echo "✗ 缺少自包含翻译运行时：$BIN —— 打包终止" >&2
+    echo "error: missing llama-server runtime at $BIN" >&2
     exit 1
   fi
 
-  # 验收 1：后端库必须齐——缺任何一个，模型加载都会失败
   if ! ls "$RUNTIME"/lib/libggml-cpu*.dylib >/dev/null 2>&1 || ! ls "$RUNTIME"/lib/libggml-metal*.dylib >/dev/null 2>&1; then
-    echo "✗ 自包含翻译运行时缺 ggml 后端库（libggml-cpu / libggml-metal），实际内容：" >&2
+    echo "error: missing ggml backend libraries in $RUNTIME/lib" >&2
     ls "$RUNTIME"/lib >&2
     exit 1
   fi
 
-  # 验收 2：二进制必须真的加载后端并枚举出 Metal 设备
   local DEVICES
   DEVICES="$("$BIN" --list-devices 2>&1 || true)"
   if ! printf '%s' "$DEVICES" | grep -q 'MTL'; then
-    echo "✗ 翻译运行时后端未就绪，--list-devices 未列出 Metal 设备：" >&2
+    echo "error: llama-server failed to enumerate Metal devices" >&2
     printf '%s\n' "$DEVICES" >&2
     exit 1
   fi
 
-  # 打包态复验：复制过程若有丢失，在这里终止，而不是等用户点翻译才报错
   mkdir -p "$RESOURCES_DIR/llama"
   copy_item "$RUNTIME/." "$RESOURCES_DIR/llama/"
   chmod +x "$RESOURCES_DIR/llama/bin/llama-server"
+
   local PACKED_DEVICES
   PACKED_DEVICES="$("$RESOURCES_DIR/llama/bin/llama-server" --list-devices 2>&1 || true)"
   if ! printf '%s' "$PACKED_DEVICES" | grep -q 'MTL'; then
-    echo "✗ 打包后的翻译运行时无法加载后端：" >&2
+    echo "error: bundled llama-server failed Metal verification" >&2
     printf '%s\n' "$PACKED_DEVICES" >&2
     exit 1
   fi
-  echo "  -> 已打包自包含翻译运行时 (llama-server): $(du -sh "$RUNTIME" | cut -f1)，后端设备: $(printf '%s' "$PACKED_DEVICES" | grep MTL | head -1)"
+  echo "  - llama-server: $(du -sh "$RUNTIME" | cut -f1 | xargs) ($(printf '%s' "$PACKED_DEVICES" | grep MTL | head -1 | xargs))"
 }
 ensure_llama_runtime
 
-# 语音识别与字幕服务共用的 audio.cpp 原生引擎运行时（不随包打包大模型，由面板按需下载）
 ensure_audiocpp_runtime() {
-  # 彻底清理旧架构遗留的 SenseVoice 模型残留
+  # Never bundle user-downloaded ASR models.
   safe_remove "bin/audiocpp/models"
   safe_remove "$RESOURCES_DIR/asr/models"
 
   if [ ! -x "bin/audiocpp/bin/audiocpp_server" ]; then
-    echo "  · 未找到本地 audiocpp 运行时，自动准备..."
+    echo "  - audiocpp missing, building via sync_audiocpp.sh"
     ./scripts/sync_audiocpp.sh --build
   fi
 
@@ -208,31 +176,31 @@ ensure_audiocpp_runtime() {
       copy_item "bin/audiocpp/assets" "$RESOURCES_DIR/asr/"
     fi
     chmod +x "$RESOURCES_DIR/asr/bin/audiocpp_server" 2>/dev/null || true
-    echo "  -> 已打包自包含 audio.cpp 原生引擎运行时: $(du -sh "$RESOURCES_DIR/asr" | cut -f1)"
+    echo "  - audiocpp: $(du -sh "$RESOURCES_DIR/asr" | cut -f1 | xargs)"
   else
-    echo "  ⚠ bin/audiocpp 缺失：语音识别与字幕 ASR 将不可用"
+    echo "  warn: bin/audiocpp missing, ASR and subtitle recognition will be unavailable" >&2
   fi
 }
 ensure_audiocpp_runtime
 
-# 随包分发自包含 Node 运行时（包含动态库递归打包与 @loader_path 重定位，缓存于 /tmp 不污染 Git 仓库）
+# Bundle a relocatable Node runtime (cached in /tmp).
 ensure_node_runtime() {
   local NODE_BIN
   NODE_BIN="$(command -v node 2>/dev/null || true)"
   if [ -z "$NODE_BIN" ]; then
-    echo "  ⚠ 未检测到 node，跳过打包（运行时将回退系统 PATH 中的 node）"
+    echo "  warn: node not found, skipping bundled runtime" >&2
     return 0
   fi
   local NODE_REAL
   NODE_REAL="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$NODE_BIN" 2>/dev/null || echo "$NODE_BIN")"
   if [ ! -x "$NODE_REAL" ]; then
-    echo "  ⚠ 无法定位 node 真实二进制，跳过打包"
+    echo "  warn: cannot resolve node binary, skipping bundled runtime" >&2
     return 0
   fi
 
   local NODE_CACHE_DIR="/tmp/simpleui_node_runtime_cache"
   if [ ! -x "$NODE_CACHE_DIR/bin/node" ] || ! "$NODE_CACHE_DIR/bin/node" --version >/dev/null 2>&1; then
-    echo "  · 正在构建自包含的内置 Node 运行时..."
+    echo "  - preparing relocatable node runtime"
     safe_remove "$NODE_CACHE_DIR"
     mkdir -p "$NODE_CACHE_DIR/bin" "$NODE_CACHE_DIR/lib"
 
@@ -293,9 +261,7 @@ while queue:
         continue
     visited.add(target)
     is_exe = (target == dest_bin)
-    deps = get_deps(target)
-
-    for dep in deps:
+    for dep in get_deps(target):
         real_src, base_name = resolve_dep(dep, origin_dir)
         if not real_src:
             continue
@@ -304,11 +270,9 @@ while queue:
             shutil.copy2(real_src, dst_lib)
             os.chmod(dst_lib, 0o755)
             queue.append((dst_lib, os.path.dirname(real_src)))
-
         new_ref = f"@loader_path/../lib/{base_name}" if is_exe else f"@loader_path/{base_name}"
         if dep != new_ref:
             subprocess.run(["install_name_tool", "-change", dep, new_ref, target], check=False, stderr=subprocess.DEVNULL)
-
     if not is_exe:
         base_name = os.path.basename(target)
         subprocess.run(["install_name_tool", "-id", f"@loader_path/{base_name}", target], check=False, stderr=subprocess.DEVNULL)
@@ -325,11 +289,9 @@ PYEOF
     mkdir -p "$RESOURCES_DIR/node"
     copy_item "$NODE_CACHE_DIR/." "$RESOURCES_DIR/node/"
     chmod +x "$RESOURCES_DIR/node/bin/node"
-    local NODE_VER
-    NODE_VER="$("$RESOURCES_DIR/node/bin/node" --version 2>/dev/null || echo '?')"
-    echo "  -> 已打包自包含 Node 运行时: $NODE_VER ($(du -sh "$RESOURCES_DIR/node" | cut -f1))"
+    echo "  - node: $("$RESOURCES_DIR/node/bin/node" --version 2>/dev/null || echo '?') ($(du -sh "$RESOURCES_DIR/node" | cut -f1 | xargs))"
   else
-    echo "  ⚠ 自包含 Node 运行时校验未通过，跳过随包内置（运行时将自动使用系统 node）"
+    echo "  warn: bundled node failed verification, skipping" >&2
     safe_remove "$RESOURCES_DIR/node"
   fi
 }
@@ -339,37 +301,28 @@ copy_item dist "$RESOURCES_DIR/dist"
 copy_item server "$RESOURCES_DIR/server"
 copy_item package.json "$RESOURCES_DIR/package.json"
 
-# 文字转语音与 OCR 共享的 Python 原生深度学习运行时（Python 3.12 + mlx），随包固化分发
+# Shared Python 3.12 + MLX runtime for TTS and OCR.
 if [ -d "bin/tts_runtime/python" ]; then
-    echo "  · 打包 TTS + OCR 共享 Python 运行时（Python + mlx）..."
     copy_item "bin/tts_runtime/python" "$RESOURCES_DIR/server/tts/python"
-
-    # 执行深度无损瘦身（剥离 __pycache__、*.pyc、测试套件与帮助文档）
-    echo "  · 对内置 Python 运行时执行无损瘦身清理..."
     find "$RESOURCES_DIR/server/tts/python" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
     find "$RESOURCES_DIR/server/tts/python" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete 2>/dev/null || true
     if [ -d "$RESOURCES_DIR/server/tts/python/lib/python3.12/site-packages" ]; then
       find "$RESOURCES_DIR/server/tts/python/lib/python3.12/site-packages" -type d \( -name "tests" -o -name "test" \) -exec rm -rf {} + 2>/dev/null || true
     fi
     rm -rf "$RESOURCES_DIR/server/tts/python/include" "$RESOURCES_DIR/server/tts/python/share/man" "$RESOURCES_DIR/server/tts/python/share/doc" 2>/dev/null || true
-
-    echo "  · 共享 MLX Python 运行时至 OCR 服务..."
     mkdir -p "$RESOURCES_DIR/server/ocr"
     ln -sfn "../tts/python" "$RESOURCES_DIR/server/ocr/python"
-    echo "  -> 已打包自包含 Python 深度学习运行时: $(du -sh "$RESOURCES_DIR/server/tts/python" | cut -f1)"
+    echo "  - python (tts/ocr): $(du -sh "$RESOURCES_DIR/server/tts/python" | cut -f1 | xargs)"
 else
-    echo "  ⚠ 未找到 bin/tts_runtime/python，TTS 将回落到系统 Python（仅开发机可用）"
+    echo "  warn: bin/tts_runtime/python missing, TTS/OCR will fall back to system Python" >&2
 fi
 
-# Maple MLX 随包运行时（python 3.12 底座 + mlx-lm deepgrove fork + 原生内核，
-# 由 scripts/build_maple_runtime.sh 从 tts 底座 + Maple venv 预构建，带 .ready 标记）。
-# 内置后 Maple 首次使用不再需要 uv / 联网装依赖 —— 权重仍由用户按需下载。
+# Bundled Maple MLX runtime built by scripts/build_maple_runtime.sh.
 if [ -d "bin/maple_runtime" ] && [ -x "bin/maple_runtime/bin/python3" ]; then
-    echo "  · 打包 Maple MLX 随包运行时..."
     copy_item "bin/maple_runtime" "$RESOURCES_DIR/server/maple-mlx"
-    echo "  -> 已打包 Maple MLX 运行时: $(du -sh "$RESOURCES_DIR/server/maple-mlx" | cut -f1)"
+    echo "  - maple-mlx: $(du -sh "$RESOURCES_DIR/server/maple-mlx" | cut -f1 | xargs)"
 else
-    echo "  ⚠ 未找到 bin/maple_runtime，Maple 将回落到运行时装配流程（需 uv + 联网）"
+    echo "  warn: bin/maple_runtime missing, Maple will require uv setup at runtime" >&2
 fi
 
 SERVER_DEPS=$(node -e '
@@ -412,13 +365,13 @@ const walk=(name)=>{
   for (const d of Object.keys(meta.dependencies||{})) walk(d);
 };
 for (const s of specs) walk(s);
+// Include optional sharp/libvips dependencies used by @huggingface/transformers.
+for (const opt of ["sharp","@img/colour","@img/sharp-darwin-arm64","@img/sharp-libvips-darwin-arm64"]) closure.add(opt);
 console.log([...closure].join(" "));
 ')
-# sharp / libvips 是 @huggingface/transformers 的**可选依赖**（用于解码 JPEG/HEIC），
-# 上面的依赖闭包只走 dependencies，抓不到可选项，这里显式补上。
-SERVER_DEPS="$SERVER_DEPS sharp @img/colour @img/sharp-darwin-arm64 @img/sharp-libvips-darwin-arm64"
 
 mkdir -p "$RESOURCES_DIR/node_modules"
+DEP_COUNT=0
 for dep in $SERVER_DEPS; do
     case "$dep" in
         adm-zip|global-agent|onnxruntime-web|@types/node|undici-types|type-fest) continue ;;
@@ -426,16 +379,15 @@ for dep in $SERVER_DEPS; do
     if [ -d "node_modules/$dep" ]; then
         mkdir -p "$(dirname "$RESOURCES_DIR/node_modules/$dep")"
         copy_item "node_modules/$dep" "$RESOURCES_DIR/node_modules/$dep"
+        DEP_COUNT=$((DEP_COUNT + 1))
     else
-        echo "  ⚠ 服务端依赖 $dep 未安装，请先执行 npm install" >&2
+        echo "error: missing server dependency $dep (run npm install)" >&2
         exit 1
     fi
 done
+echo "  - node_modules: $DEP_COUNT packages"
 
-echo "  -> 服务端运行时依赖: $SERVER_DEPS"
-
-# ONNX Runtime 的 npm 包自带 5 个平台的二进制（299MB），这里只留 darwin/arm64，
-# 并把重复的 dylib 换成软链（两个 44MB 的文件内容完全相同）。
+# Keep only darwin/arm64 ONNX Runtime binaries and deduplicate dylib via symlink.
 ORT_BIN="$RESOURCES_DIR/node_modules/onnxruntime-node/bin"
 if [ -d "$ORT_BIN" ]; then
   for v in "$ORT_BIN"/napi-*; do
@@ -446,7 +398,9 @@ if [ -d "$ORT_BIN" ]; then
           *) safe_remove "$archdir" ;;
         esac
       done
-      [ -z "$(ls -A "$plat" 2>/dev/null)" ] && safe_remove "$plat"
+      if [ -z "$(ls -A "$plat" 2>/dev/null)" ]; then
+        safe_remove "$plat"
+      fi
     done
   done
   DYLIB_DIR="$ORT_BIN/napi-v6/darwin/arm64"
@@ -457,56 +411,48 @@ if [ -d "$ORT_BIN" ]; then
       ln -sf "$(basename "$MAIN")" "$DYLIB_DIR/libonnxruntime.1.dylib"
     fi
   fi
-  echo "  -> 已裁剪 ONNX Runtime 平台二进制: $(du -sh "$RESOURCES_DIR/node_modules/onnxruntime-node" | cut -f1)"
+  echo "  - onnxruntime-node (arm64): $(du -sh "$RESOURCES_DIR/node_modules/onnxruntime-node" | cut -f1 | xargs)"
 fi
 
-# 裁剪 tokenizers 的跨平台原生二进制，只保留 darwin-arm64（节省 ~60MB）
 TOK_DIR="$RESOURCES_DIR/node_modules/tokenizers"
 if [ -d "$TOK_DIR" ]; then
   for f in "$TOK_DIR"/tokenizers.*.node; do
     case "$f" in
       *tokenizers.darwin-arm64.node) ;;
-      *) [ -e "$f" ] && safe_remove "$f" ;;
+      *)
+        if [ -e "$f" ]; then
+          safe_remove "$f"
+        fi
+        ;;
     esac
   done
-  echo "  -> 已裁剪 tokenizers 平台二进制: $(du -sh "$TOK_DIR" | cut -f1)"
+  echo "  - tokenizers (arm64): $(du -sh "$TOK_DIR" | cut -f1 | xargs)"
 fi
 
-# Windows/WebAssembly 的 sharp 变体（本机用不到）
 safe_remove "$RESOURCES_DIR/node_modules/@img/sharp-wasm32"
 
-# 4. 代码签名
-echo "[4/4] 正在检测代码签名配置..."
+echo "[4/4] Sign app bundle"
 SIGNING_IDENTITY=""
-
-if [ -n "$CODESIGN_IDENTITY" ]; then
-    echo "  -> [指定] 使用环境变量指定的签名身份: \"$CODESIGN_IDENTITY\""
+if [ -n "${CODESIGN_IDENTITY:-}" ]; then
     SIGNING_IDENTITY="$CODESIGN_IDENTITY"
+    echo "  - identity: $SIGNING_IDENTITY (CODESIGN_IDENTITY)"
 else
-    FREE_DEV_CERT=$(security find-identity -p codesigning -v 2>/dev/null | grep "Apple Development" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-
+    FREE_DEV_CERT=$(security find-identity -p codesigning -v 2>/dev/null | grep "Apple Development" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
     if [ -n "$FREE_DEV_CERT" ]; then
-        echo "  -> 发现本地免费个人开发证书: \"$FREE_DEV_CERT\""
-        echo "     (免付费本地证书，更新后可保留辅助功能与快捷键权限)"
         SIGNING_IDENTITY="$FREE_DEV_CERT"
+        echo "  - identity: $SIGNING_IDENTITY"
     else
-        echo "  -> 未发现个人证书，采用无签名 / 本地 Ad-hoc 模式 (-)..."
         SIGNING_IDENTITY="-"
+        echo "  - identity: ad-hoc (-)"
     fi
 fi
 
 codesign --force --deep --sign "$SIGNING_IDENTITY" "$APP_DIR"
 touch "$APP_DIR"
+echo "Built: $APP_DIR"
 
-echo "=========================================================="
-echo "  ✅ 构建成功！"
-echo "  📦 应用路径: $APP_DIR"
-echo "=========================================================="
-
-if [ "$1" = "install" ]; then
-    echo "正在安装至 /Applications/SimpleUI.app..."
-    safe_remove "/Applications/TurboFieldfareChat.app"
-    safe_remove "/Applications/SimpleUI.app"
-    copy_item "$APP_DIR" "/Applications/SimpleUI.app"
-    echo "🎉 安装完成！你可以在“访达” -> “应用程序”或 Spotlight 中直接搜索启动 SimpleUI。"
+if [ "${1:-}" = "install" ]; then
+    safe_remove "/Applications/$BUNDLE_NAME"
+    copy_item "$APP_DIR" "/Applications/$BUNDLE_NAME"
+    echo "Installed: /Applications/$BUNDLE_NAME"
 fi
