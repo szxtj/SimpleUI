@@ -139,6 +139,15 @@ ensure_llama_runtime() {
     exit 1
   fi
 
+  if [ "${CI_SKIP_METAL_CHECK:-0}" = "1" ]; then
+    "$BIN" --version >/dev/null 2>&1 || true
+    mkdir -p "$RESOURCES_DIR/llama"
+    copy_item "$RUNTIME/." "$RESOURCES_DIR/llama/"
+    chmod +x "$RESOURCES_DIR/llama/bin/llama-server"
+    echo "  - llama-server: $(du -sh "$RUNTIME" | cut -f1 | xargs) (Metal check skipped in CI)"
+    return 0
+  fi
+
   local DEVICES
   DEVICES="$("$BIN" --list-devices 2>&1 || true)"
   if ! printf '%s' "$DEVICES" | grep -q 'MTL'; then

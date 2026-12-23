@@ -1,0 +1,223 @@
+name: Release macOS (arm64)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - version.json
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Recreate/overwrite release even if tag exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUNTIMES_TAG: runtimes-v1
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version metadata
+        id: meta
+        run: |
+          VERSION="$(node -p "require('./version.json').version")"
+          BUILD="$(node -p "require('./version.json').build")"
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Target release: ${TAG} (build ${BUILD})"
+
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}"; then
+            if [ "${{ inputs.force || 'false' }}" = "true" ]; then
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+              echo "Tag ${TAG} exists, but force=true — continuing."
+            else
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Tag ${TAG} already exists on origin — skipping release."
+            fi
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.meta.outputs.skip == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Verify version files are in sync
+        if: steps.meta.outputs.skip == 'false'
+        run: node scripts/sync_version.mjs --check
+
+      - name: Install dependencies & run backend tests
+        if: steps.meta.outputs.skip == 'false'
+        run: |
+          npm ci
+          npm run test:backend
+
+      - name: Download prebuilt Python/MLX runtimes
+        if: steps.meta.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TMP_RT="$(mktemp -d)"
+          trap 'rm -rf "$TMP_RT"' EXIT
+          gh release download "$RUNTIMES_TAG" \
+            -p "tts_runtime.tar.gz" \
+            -p "maple_runtime.tar.gz" \
+            -D "$TMP_RT"
+          rm -rf bin/tts_runtime bin/maple_runtime
+          mkdir -p bin
+          tar -xzf "$TMP_RT/tts_runtime.tar.gz" -C bin
+          tar -xzf "$TMP_RT/maple_runtime.tar.gz" -C bin
+          test -x bin/tts_runtime/python/bin/python3
+          test -x bin/maple_runtime/bin/python3
+          echo "Runtimes extracted:"
+          du -sh bin/tts_runtime bin/maple_runtime
+
+      - name: Import Apple signing certificate (optional)
+        if: steps.meta.outputs.skip == 'false'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MACOS_CERT_P12_BASE64}" ]; then
+            echo "No MACOS_CERT_P12_BASE64 secret configured; falling back to ad-hoc signing (-)."
+            echo "CODESIGN_IDENTITY=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          CERT_PATH="$RUNNER_TEMP/build_certificate.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KC_PASS="${KEYCHAIN_PASSWORD:-$(openssl rand -hex 24)}"
+
+          echo "$MACOS_CERT_P12_BASE64" | base64 --decode -o "$CERT_PATH"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/"/{print $2; exit}')"
+          if [ -z "$IDENTITY" ]; then
+            echo "error: failed to locate signing identity in imported certificate" >&2
+            exit 1
+          fi
+          echo "Imported signing identity: $IDENTITY"
+          echo "CODESIGN_IDENTITY=${IDENTITY}" >> "$GITHUB_ENV"
+          echo "SIGNING_KEYCHAIN=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
+
+      - name: Build SimpleUI.app
+        if: steps.meta.outputs.skip == 'false'
+        env:
+          CI_SKIP_METAL_CHECK: "1"
+        run: ./build_mac_app.sh
+
+      - name: Verify bundle version & signature
+        if: steps.meta.outputs.skip == 'false'
+        run: |
+          SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/SimpleUI.app/Contents/Info.plist)"
+          BUILD_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/SimpleUI.app/Contents/Info.plist)"
+          echo "App bundle version: ${SHORT_VER} (build ${BUILD_VER})"
+          test "$SHORT_VER" = "${{ steps.meta.outputs.version }}"
+          test "$BUILD_VER" = "${{ steps.meta.outputs.build }}"
+          codesign --verify --deep --strict build/SimpleUI.app
+
+      - name: Package DMG & compute SHA-256
+        if: steps.meta.outputs.skip == 'false'
+        id: dmg
+        run: |
+          set -euo pipefail
+          DMG_NAME="SimpleUI-${{ steps.meta.outputs.tag }}-arm64.dmg"
+          DMG_PATH="build/${DMG_NAME}"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STAGE_DIR"' EXIT
+          cp -Rc build/SimpleUI.app "$STAGE_DIR/SimpleUI.app"
+          ln -s /Applications "$STAGE_DIR/Applications"
+          hdiutil create -volname "SimpleUI" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
+          SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
+          SIZE_HR="$(du -sh "$DMG_PATH" | awk '{print $1}')"
+          echo "name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "path=${DMG_PATH}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "size=${SIZE_HR}" >> "$GITHUB_OUTPUT"
+          echo "Packaged ${DMG_NAME} (${SIZE_HR}) sha256=${SHA256}"
+
+      - name: Create & publish GitHub Release
+        if: steps.meta.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          DMG_NAME="${{ steps.dmg.outputs.name }}"
+          DMG_PATH="${{ steps.dmg.outputs.path }}"
+          SHA256="${{ steps.dmg.outputs.sha256 }}"
+          SIZE_HR="${{ steps.dmg.outputs.size }}"
+
+          if ! git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}"; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "SimpleUI ${TAG}"
+            git push origin "$TAG"
+          fi
+
+          NOTES_FILE="$RUNNER_TEMP/release_notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## SimpleUI ${TAG}
+
+          ### 安装说明（macOS Apple Silicon / ARM64）
+
+          1. 打开 \`${DMG_NAME}\`，将 \`SimpleUI.app\` 拖入 \`Applications\`（应用程序）。
+          2. 当前安装包未经 Apple 公证；首次打开若被 macOS Gatekeeper 拦截，请在终端执行：
+             \`\`\`bash
+             xattr -cr /Applications/SimpleUI.app
+             \`\`\`
+          3. 基础模型权重与离线维基 \`.zim\` 文件不随安装包分发，可在应用内按引导下载或挂载。
+
+          ### 校验信息
+
+          - File: \`${DMG_NAME}\` (${SIZE_HR}, arm64)
+          - SHA-256: \`${SHA256}\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG_PATH" --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE" --latest
+          else
+            gh release create "$TAG" "$DMG_PATH" \
+              --title "SimpleUI ${TAG}" \
+              --latest \
+              --generate-notes \
+              --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Clean up temporary signing keychain
+        if: always()
+        run: |
+          if [ -n "${SIGNING_KEYCHAIN:-}" ] && [ -f "${SIGNING_KEYCHAIN}" ]; then
+            security delete-keychain "${SIGNING_KEYCHAIN}" || true
+          fi
+          rm -f "$RUNNER_TEMP/build_certificate.p12"
