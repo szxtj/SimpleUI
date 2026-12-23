@@ -53,7 +53,7 @@ React frontend / Swift native windows
         ▼
 Node.js proxy (127.0.0.1:31235)
         │
-        ├── Chat Model service (Qwen3.5 9B :1243 / Maple 20B-A1B :1242 / Watershed :1244 / TTF :1235 / DeepSeek API)
+        ├── Chat Model service (Qwen3.5 9B :1243 / Maple 20B-A1B :1242 / Watershed :1245 / TTF :1235 / DeepSeek API)
         ├── Offline Wiki RAG (Kiwix :31236 + local .zim file)
         ├── Speech input (Qwen3-ASR-0.6B MLX / R2T2 audio.cpp · :1236 · on-demand)
         ├── Voice synthesis (Qwen3-TTS 1.7B · MLX :1237 · loads per run)
@@ -75,7 +75,7 @@ Node.js proxy (127.0.0.1:31235)
 | R2T2 subtitle ASR | `1250` | Append-only streaming recognition with native punctuation (subtitle pipeline stage 1) |
 | Index-Translate shared engine | `1249` | Single dual-slot process (`-np 2 -c 5120`) serving Live Subtitles (slot 0) and Quick Translate (slot 1); ref-counted leases save ~1.3 GB unified memory and unload once all leases release |
 | Folder search (EmbeddingGemma-2) | `—` (in proxy process) | Standalone window for local semantic / image-text retrieval; model downloaded manually, loads on open and unloads on close (3 min idle unload) |
-| Chat Model | `1243` / `1242` / `1244` / `1235` / cloud | Default Qwen3.5 9B; internal (Qwen3.5 9B / Maple 20B-A1B), external (Watershed Qwen4 35B-A3B / TurboFieldfare Gemma 4 26B-A4B), and cloud DeepSeek API; local engines start in `standby` without auto-loading or silent cross-engine fallback; Maple & Qwen3.5 9B support on-demand wake and idle auto-unload (default 30 min) |
+| Chat Model | `1243` / `1242` / `1245` / `1235` / cloud | Default Qwen3.5 9B; internal (Qwen3.5 9B / Maple 20B-A1B), external (Watershed Qwen4 35B-A3B / TurboFieldfare Gemma 4 26B-A4B), and cloud DeepSeek API; local engines start in `standby` without auto-loading or silent cross-engine fallback; Maple & Qwen3.5 9B support on-demand wake and idle auto-unload (default 30 min) |
 | Maple MLX runtime | `—` | Dedicated Python venv (~376 MB), bundled with the app |
 | Qwen3.5 9B runtime | `—` | Bundled TTS/OCR Python (mlx-vlm 0.7.9, ~804 MB), shared with Voice Synthesis / OCR; supports image input |
 | DeepSeek API | Cloud | Official API: chat, reasoning, Wiki RAG planning, and Quick Translate Detail mode |
@@ -124,13 +124,13 @@ Query
 
 ### Chat Model
 
-- **Unified five-source management**: "Settings → Chat Model" merges the former Chat Mode and Base Mode into two stacked horizontal sections — **Local Models** (`Qwen3.5 9B`, `Maple 20B-A1B`, `Qwen4 35B-A3B`, `Gemma 4 26B-A4B`) and **Cloud API** (`DeepSeek`) — with uniform bilingual `modality · provider` subtitles. **Qwen3.5 9B** (`:1243`) is the default; all four local engines (including external **Watershed** `:1244` and **TurboFieldfare** `:1235`) are pairwise exclusive, release VRAM automatically on switch, and perform **no silent cross-engine fallback** (missing weights, unmounted external dirs, or missing API keys surface clear bilingual errors).
+- **Unified five-source management**: "Settings → Chat Model" merges the former Chat Mode and Base Mode into two stacked horizontal sections — **Local Models** (`Qwen3.5 9B`, `Maple 20B-A1B`, `Qwen4 35B-A3B`, `Gemma 4 26B-A4B`) and **Cloud API** (`DeepSeek`) — with uniform bilingual `modality · provider` subtitles. **Qwen3.5 9B** (`:1243`) is the default; all four local engines (including external **Watershed** `:1245` and **TurboFieldfare** `:1235`) are pairwise exclusive, release VRAM automatically on switch, and perform **no silent cross-engine fallback** (missing weights, unmounted external dirs, or missing API keys surface clear bilingual errors).
 - **Minimal consistent layout & fixed header**: the main form exposes only Context Window, Temperature, and System Prompt; ports, directories, reasoning effort, Base URL, custom model ID, and logs live in a collapsed-by-default Advanced Options drawer. Clicking a tab only previews/edits; clicking confirm switches the active model. The main chat header replaces the old dropdown with a single clickable model-name + status-dot button (matching Settings card titles and jumping straight to Settings → Chat Model), removing `/v1/models` auto-overwrites and isolating each local engine's fixed `modelId`.
 - **Standby on launch & idle auto-unload**: local engines never auto-load on launch and show `standby` (sky-blue dot) when assets are ready, waking transparently on the first message or Translate Detail request via `ensureRunning()` (`SingleflightRunner`). App-managed **Maple MLX** and **Qwen3.5 9B** also auto-unload after idle timeout (default **30 minutes**, configurable in Advanced Options).
 - **Shared protocol layer & isolated context budgeting**:
   - `server/model_protocol.js` unifies wire model resolution and thinking toggles across all five Chat Models (compatible with `mlx-vlm`, `mlx-lm`, Watershed, TTF, and DeepSeek; shared by chat and Translate Detail mode).
   - `server/context_budget.js` provides per-provider EMA token calibration, vision-aware image token accounting, sliding-window pruning, RAG truncation, and single-turn overflow guards.
-- **Watershed (external Qwen4 35B-A3B)**: runs both the runtime and quantized weights from an external SSD (default port `1244`, 16K context, tuned with `Q4G_POOL_NOCACHE=1` and `--keep-warm --kv-half --expert-pool-mb 6144`), generates and persists a local `0600` bearer API key, operates as text-only, and ships official non-thinking sampling defaults.
+- **Watershed (external Qwen4 35B-A3B)**: runs both the runtime and quantized weights from an external SSD (default port `1245`, 16K context, tuned with `Q4G_POOL_NOCACHE=1` and `--keep-warm --kv-half --expert-pool-mb 6144`), generates and persists a local `0600` bearer API key, operates as text-only, and ships official non-thinking sampling defaults.
 - **Maple MLX & Qwen3.5 9B**: Maple Preview 20B-A1B (~5.31 GB) and Qwen3.5 9B (~5.95 GB, with vision tower via `mlx-vlm`) support one-click download and uninstall inside Settings; runtimes are bundled with no path picker.
 - **DeepSeek official API**: first-class provider with connectivity verification (green dot when online) and batch context trimming for prompt-cache hits. Max completion tokens are always 50% of the context window.
 - Maple's Flash head defaults to **off**: enabling it on the released 2-bit weights causes token-level corruption. Correctness over speed.
@@ -330,7 +330,7 @@ SimpleUI/
 │   ├── context_budget.js Per-provider context budget, EMA calibration, and sliding-window/RAG truncation
 │   ├── storage_service.js Unified storage stats (including recycle bin), staging measurement, and media/audio GC
 │   ├── qwen_qa_server.sh  Qwen3.5 9B engine launcher (mlx-vlm `:1243`, reuses TTS/OCR runtime)
-│   ├── watershed_server.sh External Watershed engine launcher (Qwen4 35B-A3B `:1244`, bearer API key auth)
+│   ├── watershed_server.sh External Watershed engine launcher (Qwen4 35B-A3B `:1245`, bearer API key auth)
 │   ├── qwen_qa_download.js  Qwen3.5 9B weight downloader (HF manifest + resume)
 │   ├── wiki_service.js   Kiwix offline wiki facade and HTTP API (`:31236`, session-scoped stages)
 │   ├── wiki/             Knowledge base core modules (`kiwix_process` / `dom_parser` / `planner` / `retrieval`)

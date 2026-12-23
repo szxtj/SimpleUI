@@ -95,7 +95,7 @@ export const ENGINE_METADATA = {
   'watershed': {
     name: 'Watershed',
     modelName: 'Qwen4-35B-A3B (4-bit)',
-    defaultPort: 1244,
+    defaultPort: 1245,
     binaryBasename: 'watershed-next-cli',
     pidFile: '/tmp/watershed_server.pid',
     logFile: path.join(HOME, 'Library', 'Logs', 'watershed.log'),
@@ -194,7 +194,7 @@ export const DEFAULT_MODEL_CONFIG = {
 
   // 2. Watershed (Qwen4-35B-A3B) 外置托管最优默认参数（M4 16GB + TB5 SSD 实测）
   watershedProjectDir: defaultWatershedDir,
-  watershedPort: 1244,
+  watershedPort: 1245,
   watershedMaxContext: 16384,
   watershedExpertPoolMB: 6144,
   watershedIoThreads: 0,
@@ -699,7 +699,7 @@ class TtfService {
       return {
         WATERSHED_DIR: projectDir,
         WATERSHED_MODEL_PATH: modelPath,
-        WATERSHED_PORT: String(this.config.watershedPort || 1244),
+        WATERSHED_PORT: String(this.config.watershedPort || 1245),
         WATERSHED_MAX_CONTEXT: String(this.config.watershedMaxContext || 16384),
         WATERSHED_EXPERT_POOL_MB: String(this.config.watershedExpertPoolMB ?? 6144),
         WATERSHED_IO_THREADS: String(this.config.watershedIoThreads ?? 0),
@@ -758,7 +758,7 @@ class TtfService {
 
   /** 任一引擎的监听端口（全部本地引擎唯一端口映射来源） */
   portForEngine(engine) {
-    if (engine === 'watershed') return Number(this.config.watershedPort) || 1244;
+    if (engine === 'watershed') return Number(this.config.watershedPort) || 1245;
     if (engine === 'maple-mlx') return Number(this.config.maplePort) || 1242;
     if (engine === 'qwen-qa') return Number(this.config.qwenQaPort) || 1243;
     return Number(this.config.port) || 1235;
@@ -849,7 +849,7 @@ class TtfService {
       model: hasWatershedWeights,
       vision: false,
     };
-    const watershedPort = Number(this.config.watershedPort) || 1244;
+    const watershedPort = Number(this.config.watershedPort) || 1245;
     if (watershedStatus === 'stopped' && watershedChecks.repo && watershedChecks.binary && watershedChecks.model) {
       watershedStatus = 'standby';
     }

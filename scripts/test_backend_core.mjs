@@ -919,7 +919,7 @@ await test('21. Watershed external engine wiring, protocol, vision guard, and op
   );
   assert.ok(ALL_ENGINES.includes('watershed'));
   assert.strictEqual(PROVIDER_TO_ENGINE.watershed, 'watershed');
-  assert.strictEqual(ENGINE_METADATA.watershed.defaultPort, 1244);
+  assert.strictEqual(ENGINE_METADATA.watershed.defaultPort, 1245);
   assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedMaxContext, 16384);
   assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedExpertPoolMB, 6144);
   assert.strictEqual(DEFAULT_MODEL_CONFIG.watershedKeepWarm, true);

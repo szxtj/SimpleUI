@@ -58,7 +58,7 @@ const SVC_DEFAULT_PROJECT_DIR = '~/turbo-fieldfare';
 const SVC_DEFAULT_WATERSHED_DIR = '/Volumes/JustinSSD/watershed-next';
 const DEFAULT_PORTS: Record<Exclude<ActiveChatProvider, 'deepseek'>, number> = {
   ttf: 1235,
-  watershed: 1244,
+  watershed: 1245,
   maple: 1242,
   'qwen-qa': 1243,
 };

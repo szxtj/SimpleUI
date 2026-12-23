@@ -45,7 +45,7 @@ export const DEFAULT_TTF_CONFIG: TtfProviderConfig = {
 
 /** Watershed (Qwen4-35B-A3B, 外置托管) 专属默认独立配置（官方 README 非思考模式推荐） */
 export const DEFAULT_WATERSHED_CONFIG: WatershedProviderConfig = {
-  apiPort: 1244,
+  apiPort: 1245,
   apiBaseUrl: '',
   modelId: 'qwen4-35b-a3b-4bit',
   maxContext: 16384, // 16K default
@@ -285,7 +285,7 @@ export function normalizeSettingsObject(parsed: any, fallbackApiKey: string = ''
     ...rawWatershed,
     apiPort:
       rawWatershed.apiPort ||
-      (parsed.apiPort === 1244 ? 1244 : DEFAULT_WATERSHED_CONFIG.apiPort),
+      (parsed.apiPort === 1245 ? 1245 : DEFAULT_WATERSHED_CONFIG.apiPort),
     apiBaseUrl: rawWatershed.apiBaseUrl ?? DEFAULT_WATERSHED_CONFIG.apiBaseUrl,
     // 固定归属 Watershed，防止历史竞态保存的旧引擎 modelId（如 'Qwen 3.5 9B'）残留污染
     modelId: DEFAULT_WATERSHED_CONFIG.modelId,

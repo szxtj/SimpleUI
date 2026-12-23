@@ -53,7 +53,7 @@ React 前端 / Swift 原生窗口
         ▼
 Node.js 代理（127.0.0.1:31235）
         │
-        ├── 聊天模型服务（Qwen3.5 9B :1243 / Maple 20B-A1B :1242 / Watershed :1244 / TTF :1235 / DeepSeek API）
+        ├── 聊天模型服务（Qwen3.5 9B :1243 / Maple 20B-A1B :1242 / Watershed :1245 / TTF :1235 / DeepSeek API）
         ├── 离线维基 RAG（Kiwix :31236 + 本地 .zim 文件）
         ├── 语音输入（Qwen3-ASR-0.6B MLX / R2T2 audio.cpp · :1236 · 按需）
         ├── 语音合成（Qwen3-TTS 1.7B · MLX :1237 · 现场加载）
@@ -75,7 +75,7 @@ Node.js 代理（127.0.0.1:31235）
 | R2T2 字幕识别 | `1250` | 追加式流式识别，原生标点（字幕流水线第 1 级） |
 | Index-Translate 共享翻译引擎 | `1249` | 单进程双槽（`-np 2 -c 5120`）同时服务实时字幕（槽位 0）与快速翻译（槽位 1）；引用计数租约托管，省约 1.3 GB 统一内存，全部释放即卸载 |
 | 文件夹检索（EmbeddingGemma-2） | `—`（随代理进程） | 独立窗口的本地语义 / 图文检索；模型手动下载，开窗加载、关窗即卸载（默认 3 分钟闲置释放） |
-| 聊天模型（Chat Model） | `1243` / `1242` / `1244` / `1235` / 云端 | 默认 Qwen3.5 9B；内置（Qwen3.5 9B / Maple 20B-A1B）、外置（Watershed Qwen4 35B-A3B / TurboFieldfare Gemma 4 26B-A4B）与云端 DeepSeek API；启动均不自动加载本地模型（`standby`），无静默跨引擎回退；Maple 与 Qwen3.5 9B 支持按需唤醒与闲置自动释放（默认 30 分钟） |
+| 聊天模型（Chat Model） | `1243` / `1242` / `1245` / `1235` / 云端 | 默认 Qwen3.5 9B；内置（Qwen3.5 9B / Maple 20B-A1B）、外置（Watershed Qwen4 35B-A3B / TurboFieldfare Gemma 4 26B-A4B）与云端 DeepSeek API；启动均不自动加载本地模型（`standby`），无静默跨引擎回退；Maple 与 Qwen3.5 9B 支持按需唤醒与闲置自动释放（默认 30 分钟） |
 | Maple MLX 运行时 | `—` | 独立 Python venv（约 376 MB），随 App 分发 |
 | Qwen3.5 9B 运行时 | `—` | 随包 TTS/OCR Python（mlx-vlm 0.7.9，约 804 MB），与语音合成/OCR 共用，支持图片输入 |
 | DeepSeek API | 云端 | 官方 API：对话、推理、知识库检索规划与快捷翻译详解模式 |
@@ -124,13 +124,13 @@ SimpleUI 使用本地 Kiwix ZIM 构建端到端离线知识库。核心原则是
 
 ### 聊天模型（Chat Model）
 
-- **统一五源模型管理**：「服务设置 → 聊天模型」将原来的 Chat Mode 与 Base Mode 合并，按**本地模型**（2×2：`Qwen3.5 9B`、`Maple 20B-A1B`、`Qwen4 35B-A3B`、`Gemma 4 26B-A4B`）与**云端 API**（`DeepSeek`）上下两栏展示，卡片副标题统一为「模态 · 提供方」并严格随中英文界面切换。默认选中 **Qwen3.5 9B**（`:1243`），四个本地引擎（含外置 **Watershed** `:1244` 与 **TurboFieldfare** `:1235`）两两互斥，切换时自动释放上一个引擎占用的显存，且**不做跨引擎静默回退**（缺失权重/外置目录或未填 API Key 时直接给出明确双语提示）。
+- **统一五源模型管理**：「服务设置 → 聊天模型」将原来的 Chat Mode 与 Base Mode 合并，按**本地模型**（2×2：`Qwen3.5 9B`、`Maple 20B-A1B`、`Qwen4 35B-A3B`、`Gemma 4 26B-A4B`）与**云端 API**（`DeepSeek`）上下两栏展示，卡片副标题统一为「模态 · 提供方」并严格随中英文界面切换。默认选中 **Qwen3.5 9B**（`:1243`），四个本地引擎（含外置 **Watershed** `:1245` 与 **TurboFieldfare** `:1235`）两两互斥，切换时自动释放上一个引擎占用的显存，且**不做跨引擎静默回退**（缺失权重/外置目录或未填 API Key 时直接给出明确双语提示）。
 - **极简一致的配置面板与固定顶栏**：主界面仅暴露「上下文窗口」「温度」「系统提示词」三项核心参数，端口、目录、推理深度、Base URL、自定义模型 ID 与运行日志统一收进底部默认折叠的「高级选项」抽屉；点击 Tab 仅查看/编辑，点击确认按钮才真正切换模型。聊天主窗口顶栏不再提供下拉选择框，改为固定显示与设置卡片一致的模型名及四态状态灯（整块可点击直达「设置 → 聊天模型」），移除 `/v1/models` 探测回写并固定各本地引擎的 `modelId`，彻底杜绝跨引擎状态污染。
 - **启动待命与闲置自动释放**：所有本地模型在 App 启动时均不自动加载，资产完备时统一显示 `standby`（天蓝灯），首条对话或翻译详解请求时由 `ensureRunning()`（基于 `SingleflightRunner` 单飞冷启动）透明唤醒；其中由 SimpleUI 全权托管的 **Maple MLX** 与 **Qwen3.5 9B** 支持闲置自动释放显存（默认 **30 分钟**，可在高级选项中调整），切换时直接进入 `standby` 不强制冷启动。
 - **统一协议层与精准上下文预算**：
   - `server/model_protocol.js` 统一处理五个模型的 `model` 线缆字段与思考开关协议（兼容 `mlx-vlm`、`mlx-lm`、Watershed、TTF 与 DeepSeek），供对话与翻译详解复用。
   - `server/context_budget.js` 实现五源隔离的 token EMA 校准（仅在无引用且无图片的干净轮次更新）、视觉能力感知的图片 token 计费、滑动窗口裁剪、RAG 上下文截断与单轮溢出拦截；输入区 `ContextRing` 以扣除输出预留后的可用输入预算（`maxContext - maxTokens`）为准。
-- **Watershed（外置 Qwen4 35B-A3B）**：支持将运行时与量化权重放在外置 SSD 上运行（默认端口 `1244`、16K 上下文、`Q4G_POOL_NOCACHE=1`、`--keep-warm --kv-half --expert-pool-mb 6144` 调优参数），启动脚本自动生成并持久化本地鉴权 API Key（`0600`），仅支持纯文本推理，并采用官方推荐的非思考默认采样参数。
+- **Watershed（外置 Qwen4 35B-A3B）**：支持将运行时与量化权重放在外置 SSD 上运行（默认端口 `1245`、16K 上下文、`Q4G_POOL_NOCACHE=1`、`--keep-warm --kv-half --expert-pool-mb 6144` 调优参数），启动脚本自动生成并持久化本地鉴权 API Key（`0600`），仅支持纯文本推理，并采用官方推荐的非思考默认采样参数。
 - **Maple MLX 与 Qwen3.5 9B**：Maple preview 20B-A1B（权重约 5.31 GB）与 Qwen3.5 9B（权重约 5.95 GB，含视觉塔，经 `mlx-vlm` 提供接口、默认不推理）均在设置面板内一键下载并支持一键卸载；运行时随 App 分发，不提供路径选择。
 - **DeepSeek 官方 API**：作为一等 Provider 独立管理 API Key、Base URL 与模型，确认连通后同样点亮绿灯，并针对官方缓存行为做上下文修剪；默认采样参数与各引擎官方推荐一致，最大生成长度恒为上下文的 50%。
 - Maple 的 Flash head 默认**关闭**：该开关需与权重配套，对当前发布的 2-bit 权重开启会导致输出异常（token 级抄写错误），宁慢勿错。
@@ -329,7 +329,7 @@ SimpleUI/
 │   ├── context_budget.js 五源隔离上下文预算、EMA 校准与滑窗/RAG 截断
 │   ├── storage_service.js 存储空间统计（含回收站）、下载暂存测量与媒体/音频清理
 │   ├── qwen_qa_server.sh  Qwen3.5 9B 引擎启动脚本（mlx-vlm :1243，复用 TTS/OCR 运行时）
-│   ├── watershed_server.sh 外置 Watershed 引擎启动脚本（Qwen4 35B-A3B :1244，支持鉴权 API Key）
+│   ├── watershed_server.sh 外置 Watershed 引擎启动脚本（Qwen4 35B-A3B :1245，支持鉴权 API Key）
 │   ├── qwen_qa_download.js  Qwen3.5 9B 权重下载器（HF 清单 + 断点续传）
 │   ├── wiki_service.js   Kiwix 离线维基门面层与 HTTP API（:31236，按会话隔离阶段上报）
 │   ├── wiki/             知识库核心子模块（kiwix_process / dom_parser / planner / retrieval）

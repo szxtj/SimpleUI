@@ -7,7 +7,7 @@
 #   ./watershed_server.sh start | stop | restart | status | logs | help
 # ==============================================================================
 
-PORT="${WATERSHED_PORT:-1244}"
+PORT="${WATERSHED_PORT:-1245}"
 MAX_CONTEXT="${WATERSHED_MAX_CONTEXT:-16384}"
 EXPERT_POOL_MB="${WATERSHED_EXPERT_POOL_MB:-6144}"
 POOL_NOCACHE="${Q4G_POOL_NOCACHE:-1}"

@@ -116,7 +116,7 @@ export interface TtfProviderConfig {
 
 /** Watershed (Qwen4-35B-A3B, 外置托管) 专属设置 */
 export interface WatershedProviderConfig {
-  apiPort: number;              // 默认 1244
+  apiPort: number;              // 默认 1245
   apiBaseUrl?: string;
   modelId: string;              // 默认 "qwen4-35b-a3b-4bit"
   maxContext: number;           // 默认 16384 (16K)
