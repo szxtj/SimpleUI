@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { BookOpen, FileText, X, Loader2 } from 'lucide-react';
+import { BookOpen, FileText, ExternalLink, X, Loader2 } from 'lucide-react';
 import type { WikiStatusInfo } from '../../../types/chat';
 import { WikiAPI } from '../../../services/api';
 import { formatArticleCount, type Language } from '../../../i18n';
@@ -16,11 +16,13 @@ import {
   ServiceSecondaryButton,
   ServiceFooterBar,
   ServiceAdvancedDrawer,
+  openExternalUrl,
   type TranslateFn,
 } from './shared';
 
 const ACCENT = SETTINGS_TAB_ACCENTS['svc-kb'];
 const KB_DEFAULT_PORT = 31236;
+const KIWIX_LIBRARY_URL = 'https://library.kiwix.org';
 
 function splitFilePath(fullPath: string): { name: string; dir: string; fullPath: string } {
   const clean = fullPath.trim();
@@ -178,6 +180,18 @@ export const KbServiceCard: React.FC<KbServiceCardProps> = ({
       : undefined;
 
   const fileInfo = selectedPath ? splitFilePath(selectedPath) : null;
+  const detectedLang =
+    cardState === 'online' && wikiStatus?.language
+      ? wikiStatus.language.trim().toLowerCase()
+      : null;
+  const langBadgeLabel = detectedLang ? detectedLang.toUpperCase() : null;
+  const isOptimizedLang = detectedLang === 'zh' || detectedLang === 'en';
+  const langBadgeTitle =
+    detectedLang === 'zh'
+      ? t('kbLangBadgeZhTitle')
+      : detectedLang === 'en'
+      ? t('kbLangBadgeEnTitle')
+      : t('kbLangBadgeOtherTitle');
 
   return (
     <ServiceCard>
@@ -191,10 +205,23 @@ export const KbServiceCard: React.FC<KbServiceCardProps> = ({
       />
 
       {/* 单一 .zim 文件选择区（无开关、无手动路径输入框） */}
-      <div>
-        <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
-          {t('kbPathLabel')}
-        </label>
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+            {t('kbPathLabel')}
+          </label>
+          {fileInfo && (
+            <button
+              type="button"
+              onClick={() => openExternalUrl(KIWIX_LIBRARY_URL)}
+              title={KIWIX_LIBRARY_URL}
+              className={`inline-flex items-center gap-1 text-[10px] ${palette.text} hover:underline cursor-pointer flex-shrink-0`}
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>library.kiwix.org</span>
+            </button>
+          )}
+        </div>
 
         {fileInfo ? (
           <div className="flex items-start justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-black/5 dark:border-white/5">
@@ -203,8 +230,22 @@ export const KbServiceCard: React.FC<KbServiceCardProps> = ({
                 className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${SERVICE_STATE_CARD_DOT_CLASS[cardState]}`}
               />
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-[#1f2328] dark:text-[#f1f3f7] truncate">
-                  {fileInfo.name}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="text-xs font-medium text-[#1f2328] dark:text-[#f1f3f7] truncate">
+                    {fileInfo.name}
+                  </div>
+                  {langBadgeLabel && (
+                    <span
+                      title={langBadgeTitle}
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-medium flex-shrink-0 ${
+                        isOptimizedLang
+                          ? palette.badge
+                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20'
+                      }`}
+                    >
+                      {langBadgeLabel}
+                    </span>
+                  )}
                 </div>
                 <div
                   className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 break-all mt-0.5 leading-relaxed"
@@ -246,29 +287,54 @@ export const KbServiceCard: React.FC<KbServiceCardProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-3 px-3 py-3 rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-dashed border-black/15 dark:border-white/15">
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium text-zinc-700 dark:text-zinc-200">
-                {t('kbNoFileSelected')}
+          <>
+            <div className="flex items-center justify-between gap-3 px-3 py-3 rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-dashed border-black/15 dark:border-white/15">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-zinc-700 dark:text-zinc-200">
+                  {t('kbNoFileSelected')}
+                </div>
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  {t('kbNoFileSelectedHint')}
+                </div>
               </div>
-              <div className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                {t('kbNoFileSelectedHint')}
+              <ServiceSecondaryButton
+                onClick={handleBrowseKbFile}
+                disabled={isApplying}
+                icon={
+                  isApplying ? (
+                    <Loader2 className={`w-3.5 h-3.5 animate-spin ${palette.icon}`} />
+                  ) : (
+                    <FileText className={`w-3.5 h-3.5 ${palette.icon}`} />
+                  )
+                }
+              >
+                {t('kbPathBrowse')}
+              </ServiceSecondaryButton>
+            </div>
+
+            <div className="rounded-xl bg-[#f6f8fa] dark:bg-[#18191c] border border-black/5 dark:border-white/5 px-3 py-2.5 space-y-1">
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200 leading-snug">
+                  {t('kbGuideTitle')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openExternalUrl(KIWIX_LIBRARY_URL)}
+                  title={KIWIX_LIBRARY_URL}
+                  className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${palette.text} hover:underline cursor-pointer flex-shrink-0`}
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>library.kiwix.org</span>
+                </button>
+              </div>
+              <div className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                {t('kbGuideLangHint')}
+              </div>
+              <div className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                {t('kbGuideEditionHint')}
               </div>
             </div>
-            <ServiceSecondaryButton
-              onClick={handleBrowseKbFile}
-              disabled={isApplying}
-              icon={
-                isApplying ? (
-                  <Loader2 className={`w-3.5 h-3.5 animate-spin ${palette.icon}`} />
-                ) : (
-                  <FileText className={`w-3.5 h-3.5 ${palette.icon}`} />
-                )
-              }
-            >
-              {t('kbPathBrowse')}
-            </ServiceSecondaryButton>
-          </div>
+          </>
         )}
       </div>
 

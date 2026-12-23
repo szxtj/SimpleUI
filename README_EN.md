@@ -5,27 +5,60 @@
 </p>
 
 <p align="center">
-  <strong>A local-first AI workspace for macOS</strong><br>
-  Multi-model integration · Offline Wiki RAG · Real-time bilingual subtitles · Native floating panels
+  <strong>Your Offline AI Studio for macOS</strong><br>
+  Multi-model integration · Offline Wiki RAG · Scientific Computing &amp; Markdown · Real-time bilingual subtitles · Native floating panels
 </p>
 
 <p align="center">
   React 19 · TypeScript · Vite · Tailwind CSS · KaTeX · Pyodide · Swift / WebKit · Apple Silicon
 </p>
 
-SimpleUI ships two app-managed local engines (**Qwen3.5 9B** and **Maple 20B-A1B**), supports external SSD engines via [Watershed](https://github.com/mpesce/watershed-next) (Qwen4 35B-A3B) and [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) (Gemma 4 26B-A4B), and manages the [DeepSeek official API](https://api-docs.deepseek.com/) on equal footing as a unified five-source Chat Model.
+SimpleUI is designed as an **offline AI Studio** on Apple Silicon Macs — shipping two app-managed local engines (**Qwen3.5 9B** and **Maple 20B-A1B**), supporting external SSD engines via [Watershed](https://github.com/mpesce/watershed-next) (Qwen4 35B-A3B) and [TurboFieldfare](https://github.com/drumih/turbo-fieldfare) (Gemma 4 26B-A4B), and managing the [DeepSeek official API](https://api-docs.deepseek.com/) on equal footing as a unified five-source Chat Model.
 
 ---
 
 ## Screenshots
 
 <p align="center">
-  <img src="docs/assets/main-en.png" alt="SimpleUI main window" width="960" />
+  <img src="docs/assets/main-en.png" alt="SimpleUI main window (English dark theme)" width="920" />
 </p>
 
 <p align="center">
-  <sub>Main window (English dark theme; Chinese light theme in <a href="README.md">README.md</a>) · <a href="docs/assets/main-en.png">View full size</a></sub>
+  <sub>Main window (English dark): fixed model pill · KaTeX equations · Word-ready tables · Mermaid diagrams · Pyodide Python sandbox · throughput metrics (Chinese light theme in <a href="README.md">README.md</a>)</sub>
 </p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/main-cn.png" alt="SimpleUI main window with Mermaid and Python" width="100%" /><br>
+      <sub><b>Rich Scientific Output (Chinese light)</b><br>KaTeX · Word-ready tables · Mermaid · Pyodide Python</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/wiki-rag-cn.png" alt="Offline Wiki RAG and multi-tab side panel" width="100%" /><br>
+      <sub><b>Offline Wiki RAG + Multi-tab Side Panel</b><br>Retrieval stage ladder · Raw context viewer · Native article page</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/spotlight-cn.png" alt="Spotlight floating quick-ask panel" width="100%" /><br>
+      <sub><b>Native Spotlight Floating Panel</b><br>Global summon · Offline math &amp; Wiki citations · Dark glass</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/markdown-editor-cn.png" alt="Standalone Markdown editor window" width="100%" /><br>
+      <sub><b>Standalone Markdown Editor</b><br>Edit / Split / Read modes · Shared renderer with chat</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/settings-models-cn.png" alt="Unified five-source Chat Model settings" width="100%" /><br>
+      <sub><b>Unified Five-Source Chat Model Settings</b><br>Internal / External / Cloud · GitHub setup guide &amp; 3-step checklist</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/settings-kb-cn.png" alt="Knowledge Base settings with Kiwix guide" width="100%" /><br>
+      <sub><b>Offline Knowledge Base Settings (ZIM)</b><br>Official Kiwix catalog link · Language &amp; maxi/nopic/mini guide</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -107,7 +140,7 @@ Query
 - Formulas are preserved as LaTeX; tables are preserved as pipe tables/structured data; images and captions are restored in the right-side multi-tab panel.
 - **Unified article page & raw RAG view**: clicking citation chips and manual search open the exact same clean `WikiArticlePage`. The final RAG text actually injected into the model is stored in `message.ragContext` and can be inspected via the button beside the `Knowledge retrieval` summary (reusing `RawTextPage` in the side panel or Spotlight overlay).
 - `citations` stores only `{ title, url }`; `kiwix-serve` startup uses a singleflight lock and exponential backoff (`5s → 60s`).
-- A local `.zim` file is required; the Kiwix runtime is bundled. Select a `.zim` file directly under Settings → Knowledge Base (**no manual toggle or path input box**): unselected stays sky-blue `standby`, selecting a valid file starts `kiwix-serve` and shows the Knowledge Base toggle in both main and Spotlight composers, and a missing file turns red offline and hides the toggle.
+- A local `.zim` file is required; the Kiwix runtime is bundled. Select a `.zim` file directly under Settings → Knowledge Base (**no manual toggle or path input box**): unselected stays sky-blue `standby` with a built-in guide to [library.kiwix.org](https://library.kiwix.org) (noting optimization for Chinese all-variants & English US/UK Wikipedia ZIMs plus `maxi` / `nopic` / `mini` edition tips); selecting a valid file starts `kiwix-serve`, displays a language badge (`ZH` / `EN`) read directly from embedded ZIM Catalog XML metadata, and shows the Knowledge Base toggle in both main and Spotlight composers; a missing file turns red offline and hides the toggle.
 - **Both main and Spotlight windows support Offline Wiki RAG with DeepSeek and local models alike.**
 
 ### Why Chinese retrieval is accurate
@@ -124,7 +157,7 @@ Query
 
 ### Chat Model
 
-- **Unified five-source management**: "Settings → Chat Model" merges the former Chat Mode and Base Mode into two stacked horizontal sections — **Local Models** (`Qwen3.5 9B`, `Maple 20B-A1B`, `Qwen4 35B-A3B`, `Gemma 4 26B-A4B`) and **Cloud API** (`DeepSeek`) — with uniform bilingual `modality · provider` subtitles. **Qwen3.5 9B** (`:1243`) is the default; all four local engines (including external **Watershed** `:1245` and **TurboFieldfare** `:1235`) are pairwise exclusive, release VRAM automatically on switch, and perform **no silent cross-engine fallback** (missing weights, unmounted external dirs, or missing API keys surface clear bilingual errors).
+- **Unified five-source management**: "Settings → Chat Model" merges the former Chat Mode and Base Mode into two stacked horizontal sections — **Local Models** (`Qwen3.5 9B`, `Maple 20B-A1B`, `Qwen4 35B-A3B`, `Gemma 4 26B-A4B`) and **Cloud API** (`DeepSeek`) — with uniform bilingual `modality · provider` subtitles (explicitly tagging external engines, with always-visible GitHub links, a 3-step repo/binary/weights checklist, and directory path hints). **Qwen3.5 9B** (`:1243`) is the default; all four local engines (including external **Watershed** `:1245` and **TurboFieldfare** `:1235`) are pairwise exclusive, release VRAM automatically on switch, and perform **no silent cross-engine fallback** (missing weights, unmounted external dirs, or missing API keys surface clear bilingual errors).
 - **Minimal consistent layout & fixed header**: the main form exposes only Context Window, Temperature, and System Prompt; ports, directories, reasoning effort, Base URL, custom model ID, and logs live in a collapsed-by-default Advanced Options drawer. Clicking a tab only previews/edits; clicking confirm switches the active model. The main chat header replaces the old dropdown with a single clickable model-name + status-dot button (matching Settings card titles and jumping straight to Settings → Chat Model), removing `/v1/models` auto-overwrites and isolating each local engine's fixed `modelId`.
 - **Standby on launch & idle auto-unload**: local engines never auto-load on launch and show `standby` (sky-blue dot) when assets are ready, waking transparently on the first message or Translate Detail request via `ensureRunning()` (`SingleflightRunner`). App-managed **Maple MLX** and **Qwen3.5 9B** also auto-unload after idle timeout (default **30 minutes**, configurable in Advanced Options).
 - **Shared protocol layer & isolated context budgeting**:

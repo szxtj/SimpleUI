@@ -5,27 +5,60 @@
 </p>
 
 <p align="center">
-  <strong>本地优先的 macOS AI 工作台</strong><br>
-  多模型集成 · 离线维基 RAG · 实时双语字幕 · 原生悬浮窗
+  <strong>离线的 AI Studio（macOS 原生）</strong><br>
+  多模型集成 · 离线维基 RAG · 科学计算与 Markdown · 实时双语字幕 · 原生悬浮窗
 </p>
 
 <p align="center">
   React 19 · TypeScript · Vite · Tailwind CSS · KaTeX · Pyodide · Swift / WebKit · Apple Silicon
 </p>
 
-SimpleUI 集成 **Qwen3.5 9B**、**Maple 20B-A1B** 两个内置本地引擎，支持外置挂载 [Watershed](https://github.com/mpesce/watershed-next)（Qwen4 35B-A3B）与 [TurboFieldfare](https://github.com/drumih/turbo-fieldfare)（Gemma 4 26B-A4B），并将 [DeepSeek 官方 API](https://api-docs.deepseek.com/) 与本地引擎作为同一级别的五源 Chat Model 统一托管。
+SimpleUI 的定位是运行在 Apple Silicon Mac 上的**离线 AI Studio** —— 集成 **Qwen3.5 9B**、**Maple 20B-A1B** 两个内置本地引擎，支持外置挂载 [Watershed](https://github.com/mpesce/watershed-next)（Qwen4 35B-A3B）与 [TurboFieldfare](https://github.com/drumih/turbo-fieldfare)（Gemma 4 26B-A4B），并将 [DeepSeek 官方 API](https://api-docs.deepseek.com/) 与本地引擎作为同一级别的五源 Chat Model 统一托管。
 
 ---
 
 ## 界面预览
 
 <p align="center">
-  <img src="docs/assets/main-cn.png" alt="SimpleUI 主界面" width="960" />
+  <img src="docs/assets/main-cn.png" alt="SimpleUI 主界面（中文浅色）" width="920" />
 </p>
 
 <p align="center">
-  <sub>主界面（中文浅色 / 英文深色版见 <a href="README_EN.md">README_EN.md</a>）· <a href="docs/assets/main-cn.png">查看原图</a></sub>
+  <sub>主界面（中文浅色）：固定模型状态胶囊 · KaTeX 公式 · Word 兼容表格 · Mermaid 流程图 · Pyodide Python 沙盒 · 性能指标（英文深色版见 <a href="README_EN.md">README_EN.md</a>）</sub>
 </p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/wiki-rag-cn.png" alt="离线维基 RAG 与多标签侧栏" width="100%" /><br>
+      <sub><b>离线维基 RAG + 多标签侧栏</b><br>检索阶段阶梯 · 参考原文直查 · 纯净百科条目页</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/spotlight-cn.png" alt="Spotlight 悬浮快问窗口" width="100%" /><br>
+      <sub><b>Spotlight 原生悬浮快问</b><br>全局唤起 · 离线公式与维基引用 · 深色玻璃态</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/markdown-editor-cn.png" alt="独立 Markdown 编辑器窗口" width="100%" /><br>
+      <sub><b>独立 Markdown 编辑器</b><br>编辑 / 分栏 / 浏览三态 · 与对话区共用同一渲染引擎</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/settings-models-cn.png" alt="五源聊天模型设置与外置项目引导" width="100%" /><br>
+      <sub><b>统一五源聊天模型设置</b><br>内置 / 外置 / 云端同级切换 · 外置仓库 GitHub 引导与三态清单</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/settings-kb-cn.png" alt="离线维基知识库设置与 Kiwix 下载引导" width="100%" /><br>
+      <sub><b>离线维基知识库设置（ZIM）</b><br>官方 Kiwix 下载引导 · 语种与 maxi/nopic/mini 选型说明</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/main-en.png" alt="SimpleUI 英文深色模式" width="100%" /><br>
+      <sub><b>中英文界面 &amp; 深浅色主题</b><br>零延迟切换 · 全套 10 页设置统一主题色系</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -107,7 +140,7 @@ SimpleUI 使用本地 Kiwix ZIM 构建端到端离线知识库。核心原则是
 - 公式以 LaTeX 保留，表格以管道表/结构化数据保留，图片与图注在右侧多标签面板中还原。
 - **统一的纯净条目页 & 独立参考原文视图**：点击引用胶囊与主动搜索打开的是同一个纯净百科阅读页（`WikiArticlePage`）；本轮实际注入给模型的最终 RAG 文本（含截断后版本）统一保存在 `message.ragContext`，可点击 `Knowledge retrieval` 摘要旁的「参考原文」按钮在侧栏/浮窗复用 `RawTextPage` 查看。
 - `citations` 仅保存 `{ title, url }`，不再重复存储大段正文；`kiwix-serve` 启动具备单飞锁与指数退避重连（`5s → 60s`）。
-- 需要本地 `.zim` 文件；运行时已随包分发。在「服务设置 → 知识库」中直接选择 `.zim` 文件即可（**无手动开关与路径输入框**）：未选择文件时为天蓝灯 `standby`；选中有效文件后立即拉起 `kiwix-serve` 并亮绿灯，主窗口与 Spotlight 输入框才会出现「知识库」RAG 开关按钮（无置灰态）；若已选文件丢失或外置盘拔出则转为红灯离线并自动隐藏按钮（放大镜搜索按钮常驻，会话原有开关记忆保留）。
+- 需要本地 `.zim` 文件；运行时已随包分发。在「服务设置 → 知识库」中直接选择 `.zim` 文件即可（**无手动开关与路径输入框**）：未选择文件时为天蓝灯 `standby`，并附官方 [library.kiwix.org](https://library.kiwix.org) 下载引导、语种适配说明（已针对中文简/繁/港/台与英文美/英式维基百科优化）及 `maxi` / `nopic` / `mini` 选型提示；选中有效文件后立即拉起 `kiwix-serve`、亮绿灯并在文件名旁展示从 ZIM 内嵌元数据识别出的语种徽章（`ZH` / `EN`），主窗口与 Spotlight 输入框才会出现「知识库」RAG 开关按钮（无置灰态）；若已选文件丢失或外置盘拔出则转为红灯离线并自动隐藏按钮（放大镜搜索按钮常驻，会话原有开关记忆保留）。
 - **主窗口与 Spotlight 均支持在 DeepSeek 与本地模型下启用离线维基 RAG**，检索规划由当前激活的 Chat Model 担任。
 
 ### 中文检索为什么准
@@ -124,7 +157,7 @@ SimpleUI 使用本地 Kiwix ZIM 构建端到端离线知识库。核心原则是
 
 ### 聊天模型（Chat Model）
 
-- **统一五源模型管理**：「服务设置 → 聊天模型」将原来的 Chat Mode 与 Base Mode 合并，按**本地模型**（2×2：`Qwen3.5 9B`、`Maple 20B-A1B`、`Qwen4 35B-A3B`、`Gemma 4 26B-A4B`）与**云端 API**（`DeepSeek`）上下两栏展示，卡片副标题统一为「模态 · 提供方」并严格随中英文界面切换。默认选中 **Qwen3.5 9B**（`:1243`），四个本地引擎（含外置 **Watershed** `:1245` 与 **TurboFieldfare** `:1235`）两两互斥，切换时自动释放上一个引擎占用的显存，且**不做跨引擎静默回退**（缺失权重/外置目录或未填 API Key 时直接给出明确双语提示）。
+- **统一五源模型管理**：「服务设置 → 聊天模型」将原来的 Chat Mode 与 Base Mode 合并，按**本地模型**（2×2：`Qwen3.5 9B`、`Maple 20B-A1B`、`Qwen4 35B-A3B`、`Gemma 4 26B-A4B`）与**云端 API**（`DeepSeek`）上下两栏展示，卡片副标题统一为「模态 · 提供方」（外置项目明确标注「外置」，并常驻对应 GitHub 仓库入口、仓库/服务程序/权重三态检查清单与目录位置提示）且严格随中英文界面切换。默认选中 **Qwen3.5 9B**（`:1243`），四个本地引擎（含外置 **Watershed** `:1245` 与 **TurboFieldfare** `:1235`）两两互斥，切换时自动释放上一个引擎占用的显存，且**不做跨引擎静默回退**（缺失权重/外置目录或未填 API Key 时直接给出明确双语提示）。
 - **极简一致的配置面板与固定顶栏**：主界面仅暴露「上下文窗口」「温度」「系统提示词」三项核心参数，端口、目录、推理深度、Base URL、自定义模型 ID 与运行日志统一收进底部默认折叠的「高级选项」抽屉；点击 Tab 仅查看/编辑，点击确认按钮才真正切换模型。聊天主窗口顶栏不再提供下拉选择框，改为固定显示与设置卡片一致的模型名及四态状态灯（整块可点击直达「设置 → 聊天模型」），移除 `/v1/models` 探测回写并固定各本地引擎的 `modelId`，彻底杜绝跨引擎状态污染。
 - **启动待命与闲置自动释放**：所有本地模型在 App 启动时均不自动加载，资产完备时统一显示 `standby`（天蓝灯），首条对话或翻译详解请求时由 `ensureRunning()`（基于 `SingleflightRunner` 单飞冷启动）透明唤醒；其中由 SimpleUI 全权托管的 **Maple MLX** 与 **Qwen3.5 9B** 支持闲置自动释放显存（默认 **30 分钟**，可在高级选项中调整），切换时直接进入 `standby` 不强制冷启动。
 - **统一协议层与精准上下文预算**：

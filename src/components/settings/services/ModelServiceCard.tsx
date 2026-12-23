@@ -50,6 +50,7 @@ import {
   ServiceFooterBar,
   SharedAssetRow,
   MapleAssetRow,
+  openExternalUrl,
   type TranslateFn,
 } from './shared';
 import { ChatModelAdvancedDrawer } from './ChatModelAdvancedDrawer';
@@ -96,17 +97,6 @@ function formatContextOption(v: number): string {
   if (v === 128000) return '128K';
   if (v === 1000000) return '1M';
   return `${Math.round(v / 1024)}K`;
-}
-
-function openExternalUrl(url?: string | null) {
-  if (!url) return;
-  const bridge = (
-    window as unknown as {
-      webkit?: { messageHandlers?: { openExternal?: { postMessage: (m: unknown) => void } } };
-    }
-  ).webkit?.messageHandlers?.openExternal;
-  if (bridge) bridge.postMessage(url);
-  else window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function formatRepoLabel(url?: string | null): string {

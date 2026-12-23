@@ -13,6 +13,18 @@ export { SERVICE_ACCENTS, SETTINGS_TAB_ACCENTS, type ServiceAccent } from '../th
 
 export type TranslateFn = (k: TranslationKeys) => string;
 
+/** 统一打开外部链接（WKWebView 走原生 bridge，浏览器调试兜底 window.open） */
+export function openExternalUrl(url?: string | null) {
+  if (!url) return;
+  const bridge = (
+    window as unknown as {
+      webkit?: { messageHandlers?: { openExternal?: { postMessage: (m: unknown) => void } } };
+    }
+  ).webkit?.messageHandlers?.openExternal;
+  if (bridge) bridge.postMessage(url);
+  else window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 /** 统一的设置卡片外框 */
 export const ServiceCard: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="p-5 rounded-2xl bg-white dark:bg-[#202127] border border-black/5 dark:border-white/5 space-y-4 shadow-xs">
