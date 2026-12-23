@@ -70,7 +70,8 @@ function readAppSettingsSafe() {
 }
 
 function normalizeActiveProvider(raw) {
-  if (raw === 'local' || raw === 'custom') return 'qwen-qa';
+  if (raw === 'local') return 'ttf';
+  if (raw === 'custom') return 'qwen-qa';
   if (raw === 'ttf' || raw === 'watershed' || raw === 'maple' || raw === 'qwen-qa' || raw === 'deepseek') {
     return raw;
   }
@@ -131,24 +132,25 @@ export const ALL_ENGINES = ['qwen-qa', 'watershed', 'turbo-fieldfare', 'maple-ml
 
 const defaultWatershedDir = path.join(HOME, 'watershed-next');
 
+function hasWatershedWeights(dir) {
+  try {
+    if (!fs.existsSync(path.join(dir, 'config.json')) || !fs.existsSync(path.join(dir, 'tokenizer.json'))) {
+      return false;
+    }
+    return fs.readdirSync(dir).some((f) => f.endsWith('.safetensors'));
+  } catch {
+    return false;
+  }
+}
+
 export function findWatershedModelDir(projectDir) {
   const candidates = [
     path.join(projectDir, 'models', 'Qwen4-35B-A3B-MLX-4bit'),
     path.join(projectDir, 'models', 'Qwen4-35B-A3B-mlx-3bit'),
     path.join(projectDir, 'models', 'Qwen4-35B-A3B-mlx-3bit-dwq'),
   ];
-  const hasWeights = (dir) => {
-    try {
-      if (!fs.existsSync(path.join(dir, 'config.json')) || !fs.existsSync(path.join(dir, 'tokenizer.json'))) {
-        return false;
-      }
-      return fs.readdirSync(dir).some((f) => f.endsWith('.safetensors'));
-    } catch {
-      return false;
-    }
-  };
   for (const dir of candidates) {
-    if (hasWeights(dir)) return dir;
+    if (hasWatershedWeights(dir)) return dir;
   }
   try {
     const modelsRoot = path.join(projectDir, 'models');
@@ -156,7 +158,7 @@ export function findWatershedModelDir(projectDir) {
       for (const ent of fs.readdirSync(modelsRoot, { withFileTypes: true })) {
         if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
         const full = path.join(modelsRoot, ent.name);
-        if (hasWeights(full)) return full;
+        if (hasWatershedWeights(full)) return full;
       }
     }
   } catch {}
@@ -523,10 +525,44 @@ class TtfService {
     }
   }
 
+  getExternalEngineChecks(engine) {
+    if (engine === 'watershed') {
+      const projectDir = resolveProjectDir(this.config.watershedProjectDir, DEFAULT_MODEL_CONFIG.watershedProjectDir);
+      const modelPath = findWatershedModelDir(projectDir);
+      return {
+        projectDir,
+        modelPath,
+        checks: {
+          repo: fs.existsSync(path.join(projectDir, 'Packages/WatershedNextCore/Package.swift')),
+          binary: fs.existsSync(path.join(projectDir, 'Packages/WatershedNextCore/.build/release/watershed-next-cli')),
+          model: hasWatershedWeights(modelPath),
+          vision: false,
+        },
+      };
+    }
+    const projectDir = resolveProjectDir(this.config.projectDir, DEFAULT_MODEL_CONFIG.projectDir);
+    const modelPath = path.join(projectDir, 'scratch/gemma4.gturbo');
+    const visionPath = path.join(projectDir, 'scratch/gemma4.vision.gturbo');
+    return {
+      projectDir,
+      modelPath,
+      checks: {
+        repo: fs.existsSync(path.join(projectDir, 'Package.swift')),
+        binary: fs.existsSync(path.join(projectDir, '.build/release/TurboFieldfareServer')),
+        model: fs.existsSync(path.join(modelPath, 'manifest.json')),
+        vision: fs.existsSync(visionPath),
+      },
+    };
+  }
+
   async ensureRunning(engine) {
     const target = engine || this.getActiveEngine();
-    // 严格校验当前目标引擎资产完整性：缺失时直接报错，绝不静默回退到其他引擎
+    // 严格校验当前目标引擎资产完整性：与 getStatus() 共用同一套判据，缺失时直接报错，绝不静默回退到其他引擎
     if (target === 'qwen-qa') {
+      const { runtimeDir } = this.qwenQaDirs();
+      if (!fs.existsSync(path.join(runtimeDir, 'bin', 'python3'))) {
+        return { ok: false, error: 'runtime_missing', engine: target };
+      }
       if (!this.getQwenQaModelDownloader().ready()) {
         return { ok: false, error: 'model_missing', engine: target };
       }
@@ -534,22 +570,11 @@ class TtfService {
       if (!this.getMapleRuntimeInstaller().ready() || !this.getMapleModelDownloader().ready()) {
         return { ok: false, error: 'model_missing', engine: target };
       }
-    } else if (target === 'watershed') {
-      const wsDir = resolveProjectDir(this.config.watershedProjectDir, DEFAULT_MODEL_CONFIG.watershedProjectDir);
-      const wsModel = findWatershedModelDir(wsDir);
-      const ok =
-        fs.existsSync(path.join(wsDir, 'Packages/WatershedNextCore/Package.swift')) &&
-        fs.existsSync(path.join(wsDir, 'Packages/WatershedNextCore/.build/release/watershed-next-cli')) &&
-        fs.existsSync(path.join(wsModel, 'config.json')) &&
-        fs.existsSync(path.join(wsModel, 'tokenizer.json'));
-      if (!ok) return { ok: false, error: 'external_not_ready', engine: target };
-    } else if (target === 'turbo-fieldfare') {
-      const ttfDir = resolveProjectDir(this.config.projectDir, DEFAULT_MODEL_CONFIG.projectDir);
-      const ok =
-        fs.existsSync(path.join(ttfDir, 'Package.swift')) &&
-        fs.existsSync(path.join(ttfDir, '.build/release/TurboFieldfareServer')) &&
-        fs.existsSync(path.join(ttfDir, 'scratch/gemma4/manifest.json'));
-      if (!ok) return { ok: false, error: 'external_not_ready', engine: target };
+    } else if (target === 'watershed' || target === 'turbo-fieldfare') {
+      const { checks } = this.getExternalEngineChecks(target);
+      if (!checks.repo || !checks.binary || !checks.model) {
+        return { ok: false, error: 'external_not_ready', engine: target };
+      }
     }
     if (isPidAlive(this.readPid(target)) && (await this.checkHealth(target))) {
       this.touchIdle(target);
@@ -804,15 +829,11 @@ class TtfService {
       ttfStatus = 'loading';
     }
 
-    const ttfProjectDir = resolveProjectDir(this.config.projectDir, DEFAULT_MODEL_CONFIG.projectDir);
-    const ttfModelPath = path.join(ttfProjectDir, 'scratch/gemma4.gturbo');
-    const ttfVisionPath = path.join(ttfProjectDir, 'scratch/gemma4.vision.gturbo');
-    const ttfChecks = {
-      repo: fs.existsSync(path.join(ttfProjectDir, 'Package.swift')),
-      binary: fs.existsSync(path.join(ttfProjectDir, '.build/release/TurboFieldfareServer')),
-      model: fs.existsSync(ttfModelPath),
-      vision: fs.existsSync(ttfVisionPath),
-    };
+    const {
+      projectDir: ttfProjectDir,
+      modelPath: ttfModelPath,
+      checks: ttfChecks,
+    } = this.getExternalEngineChecks('turbo-fieldfare');
     const ttfPort = Number(this.config.port) || 1235;
     if (ttfStatus === 'stopped' && ttfChecks.repo && ttfChecks.binary && ttfChecks.model) {
       ttfStatus = 'standby';
@@ -831,24 +852,11 @@ class TtfService {
       watershedStatus = 'loading';
     }
 
-    const watershedProjectDir = resolveProjectDir(this.config.watershedProjectDir, DEFAULT_MODEL_CONFIG.watershedProjectDir);
-    const watershedModelPath = findWatershedModelDir(watershedProjectDir);
-    const hasWatershedWeights = (() => {
-      try {
-        if (!fs.existsSync(path.join(watershedModelPath, 'config.json')) || !fs.existsSync(path.join(watershedModelPath, 'tokenizer.json'))) {
-          return false;
-        }
-        return fs.readdirSync(watershedModelPath).some((f) => f.endsWith('.safetensors'));
-      } catch {
-        return false;
-      }
-    })();
-    const watershedChecks = {
-      repo: fs.existsSync(path.join(watershedProjectDir, 'Packages/WatershedNextCore/Package.swift')),
-      binary: fs.existsSync(path.join(watershedProjectDir, 'Packages/WatershedNextCore/.build/release/watershed-next-cli')),
-      model: hasWatershedWeights,
-      vision: false,
-    };
+    const {
+      projectDir: watershedProjectDir,
+      modelPath: watershedModelPath,
+      checks: watershedChecks,
+    } = this.getExternalEngineChecks('watershed');
     const watershedPort = Number(this.config.watershedPort) || 1245;
     if (watershedStatus === 'stopped' && watershedChecks.repo && watershedChecks.binary && watershedChecks.model) {
       watershedStatus = 'standby';

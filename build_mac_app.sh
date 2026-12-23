@@ -43,6 +43,9 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
+echo "[0/4] Sync version"
+node scripts/sync_version.mjs
+
 echo "[1/4] Build frontend"
 safe_remove "dist/assets"
 npm run build

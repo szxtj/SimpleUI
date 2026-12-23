@@ -85,8 +85,8 @@ start() {
 
     # 1. 运行时
     if [ -z "$PYTHON" ] || [ ! -x "$PYTHON" ]; then
-        echo "❌ 未找到 MLX 运行时（应与 Maple MLX 共用同一份 Python）"
-        echo "   已尝试: $RUNTIME_DIR/bin/python"
+        echo "❌ 未找到 mlx-vlm Python 运行时（与 TTS/OCR 共用）"
+        echo "   已尝试: ${PYTHON:-$SCRIPT_DIR/tts/python/bin/python3、$SCRIPT_DIR/../bin/tts_runtime/python/bin/python3}"
         echo "   请重新执行 ./build_mac_app.sh install（运行时随包分发）。"
         exit 1
     fi

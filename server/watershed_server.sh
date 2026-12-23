@@ -31,6 +31,13 @@ BINARY="$PROJECT_DIR/Packages/WatershedNextCore/.build/release/watershed-next-cl
 LOG_FILE="$HOME/Library/Logs/watershed.log"
 PID_FILE="/tmp/watershed_server.pid"
 
+has_watershed_weights() {
+    local d="$1"
+    [ -d "$d" ] || return 1
+    [ -f "$d/config.json" ] && [ -f "$d/tokenizer.json" ] || return 1
+    compgen -G "$d/*.safetensors" >/dev/null
+}
+
 resolve_model_dir() {
     if [ -n "${WATERSHED_MODEL_PATH:-}" ] && [ -d "$WATERSHED_MODEL_PATH" ]; then
         echo "$WATERSHED_MODEL_PATH"
@@ -42,14 +49,14 @@ resolve_model_dir() {
         "$PROJECT_DIR/models/Qwen4-35B-A3B-mlx-3bit-dwq"
     )
     for d in "${candidates[@]}"; do
-        if [ -f "$d/config.json" ] && [ -f "$d/tokenizer.json" ]; then
+        if has_watershed_weights "$d"; then
             echo "$d"
             return 0
         fi
     done
     if [ -d "$PROJECT_DIR/models" ]; then
         for d in "$PROJECT_DIR/models"/*; do
-            if [ -d "$d" ] && [ -f "$d/config.json" ] && [ -f "$d/tokenizer.json" ]; then
+            if has_watershed_weights "$d"; then
                 echo "$d"
                 return 0
             fi
