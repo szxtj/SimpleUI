@@ -63,7 +63,7 @@ fi
 
 swiftc -O \
     -target arm64-apple-macos15.0 \
-    "${SWIFT_SDK_FLAGS[@]}" \
+    ${SWIFT_SDK_FLAGS[@]+"${SWIFT_SDK_FLAGS[@]}"} \
     -framework Cocoa \
     -framework WebKit \
     -framework Carbon \
