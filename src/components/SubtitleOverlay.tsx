@@ -1,15 +1,9 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useMemo } from 'react';
 import {
-  Play,
-  Pause,
-  X,
   Trash2,
-  Check,
-  Loader2,
+  X,
   FolderOpen,
-  Globe,
   ChevronDown,
-  Volume2,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { SubtitleDownloadState } from '../types/chat';
@@ -29,14 +23,24 @@ interface SubtitleFatalError {
 }
 
 type FontSizePreset = 'small' | 'medium' | 'large';
+type OpenMenu = 'lang' | 'font' | null;
 
-// 顶部控制栏 38px + 内容区上下内边距 22px = 60px；开启原文时双轨间距 8px -> 68px
-const CHROME_HEIGHT_BOTH = 68;
-const CHROME_HEIGHT_ZH_ONLY = 60;
+// 顶部控制栏 36px + 内容区上下内边距 20px (pt 6 + pb 14) = 56px；双轨间距 6px -> 62px
+const CHROME_HEIGHT_BOTH = 62;
+const CHROME_HEIGHT_SINGLE = 56;
 
-/// 选项带上的两位缩写（完整文案放在 title 里）
-const LANG_CHIP_LABEL: Record<string, string> = { none: 'NO', zh: 'CN', en: 'EN', ja: 'JP' };
+// 仅保留窗口可见区足够用的滚动历史，防止长期播放后单节点 200k 字符反复排版导致卡顿与发热
+const MAX_VISIBLE_SOURCE_CHARS = 2400;
+const MAX_VISIBLE_RECORDS = 40;
 
+function trimSourceTail(text: string, maxChars = MAX_VISIBLE_SOURCE_CHARS): string {
+  if (text.length <= maxChars) return text;
+  const sliced = text.slice(-maxChars);
+  const firstSpace = sliced.indexOf(' ');
+  return firstSpace > 0 && firstSpace < 80 ? sliced.slice(firstSpace + 1) : sliced;
+}
+
+// 主次层级分明的排版档位：译文为主（较大半粗），原文为辅（略小常规）
 const FONT_CONFIG: Record<
   FontSizePreset,
   {
@@ -47,27 +51,27 @@ const FONT_CONFIG: Record<
   }
 > = {
   small: {
-    enFontSize: 15,
-    enLineHeight: 22,
+    enFontSize: 13,
+    enLineHeight: 20,
     zhFontSize: 16,
     zhLineHeight: 24,
   },
   medium: {
-    enFontSize: 17.5,
-    enLineHeight: 26,
+    enFontSize: 14.5,
+    enLineHeight: 22,
     zhFontSize: 18.5,
     zhLineHeight: 28,
   },
   large: {
-    enFontSize: 20,
-    enLineHeight: 30,
+    enFontSize: 16,
+    enLineHeight: 24,
     zhFontSize: 21,
     zhLineHeight: 32,
   },
 };
 
 export const SubtitleOverlay: React.FC = () => {
-  const { t } = useI18n();
+  const { t, lang: uiLang } = useI18n();
   const tRef = useRef(t);
   tRef.current = t;
   const [isRunning, setIsRunning] = useState(false);
@@ -79,24 +83,32 @@ export const SubtitleOverlay: React.FC = () => {
   const [loadingStage, setLoadingStage] = useState(0);
   const [downloadState, setDownloadState] = useState<SubtitleDownloadState | null>(null);
 
-  // 工具栏状态：是否显示原文、字体大小档位、声音源语言、翻译目标语言
+  // 工具栏状态
   const [showOriginal, setShowOriginal] = useState<boolean>(true);
   const [fontSize, setFontSize] = useState<FontSizePreset>('medium');
-  const [showFontMenu, setShowFontMenu] = useState<boolean>(false);
   const [sourceLang, setSourceLang] = useState<'en' | 'zh'>('en');
   const [targetLang, setTargetLang] = useState<'none' | 'zh' | 'ja' | 'en'>('zh');
-  const [showSourceMenu, setShowSourceMenu] = useState<boolean>(false);
-  const [showTargetMenu, setShowTargetMenu] = useState<boolean>(false);
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
 
-  // 窄面板（最小宽度 520px）下工具栏文案会折行溢出栏高：只留图标 + 下拉箭头，值放进 tooltip。
-  const [compactBar, setCompactBar] = useState<boolean>(() => window.innerWidth < 760);
+  // 窄面板（最小 520px）下自动切为紧凑语言标签，中英文都不会折行或溢出
+  const [compactBar, setCompactBar] = useState<boolean>(() => window.innerWidth < 580);
   useEffect(() => {
-    const onResize = () => setCompactBar(window.innerWidth < 760);
+    const onResize = () => setCompactBar(window.innerWidth < 580);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // 严格一致的行数档位 N（2 表示 2+2 行，3 表示 3+3 行，4 表示 4+4 行...）
+  // 按 Escape 收起内联选项条
+  useEffect(() => {
+    if (!openMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [openMenu]);
+
+  // 严格一致的行数档位 N（2 表示双轨各 2 行，3 表示各 3 行...）
   const [linePairs, setLinePairs] = useState<number>(2);
 
   // 原文只追加，不重组；译文按完整句追加
@@ -111,30 +123,20 @@ export const SubtitleOverlay: React.FC = () => {
   const fontCfg = FONT_CONFIG[fontSize];
   const isNone = targetLang === 'none';
   const isSingleTrack = isNone || !showOriginal;
-  const chromeHeight = isSingleTrack ? CHROME_HEIGHT_ZH_ONLY : CHROME_HEIGHT_BOTH;
-  const singleTrackLineHeight = sourceLang === 'zh' ? fontCfg.zhLineHeight : fontCfg.enLineHeight;
+  const isCompactPopover = isSingleTrack && linePairs <= 2;
+  const isNativeOverlay = Boolean((window as any).webkit?.messageHandlers?.subtitleOverlay);
+  const chromeHeight = isSingleTrack ? CHROME_HEIGHT_SINGLE : CHROME_HEIGHT_BOTH;
   const pairHeight = isSingleTrack
-    ? (isNone ? singleTrackLineHeight : fontCfg.zhLineHeight)
+    ? fontCfg.zhLineHeight
     : fontCfg.enLineHeight + fontCfg.zhLineHeight;
 
-  const openMenu: 'source' | 'target' | 'font' | null = showSourceMenu
-    ? 'source'
-    : showTargetMenu
-    ? 'target'
-    : showFontMenu
-    ? 'font'
-    : null;
-
-  // 注册原生面板回调：新开字幕窗口时立即清空旧历史，拖拽改变档位时同步 N+N 行数
+  // 注册原生面板回调：新开字幕窗口时清空旧历史，拖拽改变档位时同步 N 行数
   useEffect(() => {
     (window as any).onSubtitleOverlayShown = (initialPairs?: number) => {
       setSourceText('');
       setTargetRecords([]);
       setFatalError(null);
-      // 窗口重新打开时不保留任何下拉（否则菜单会挂在新窗口外面）
-      setShowFontMenu(false);
-      setShowSourceMenu(false);
-      setShowTargetMenu(false);
+      setOpenMenu(null);
       if (typeof initialPairs === 'number' && initialPairs >= 2) {
         setLinePairs(initialPairs);
       } else {
@@ -165,7 +167,7 @@ export const SubtitleOverlay: React.FC = () => {
     };
   }, []);
 
-  // 当切换字体大小、开关原文、切换声音源/翻译目标或模型加载完成进入字幕态时，通知原生端按当前档位 N 自适应调节窗体高度
+  // 排版参数变化或进入字幕态时，通知原生端按当前档位 N 自适应高度
   useEffect(() => {
     if (!allReady || !modelsLoaded || isLoading) return;
     try {
@@ -178,7 +180,7 @@ export const SubtitleOverlay: React.FC = () => {
     } catch {}
   }, [showOriginal, fontSize, targetLang, sourceLang, allReady, modelsLoaded, isLoading, chromeHeight, pairHeight, linePairs]);
 
-  // 窗口宽度变化时保持双轨自动滚到底部最新行
+  // 窗口宽度变化时保持双轨滚到底部最新行
   useEffect(() => {
     const handleResize = () => {
       if (enStreamRef.current) {
@@ -192,7 +194,7 @@ export const SubtitleOverlay: React.FC = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // 当模型下载刚刚完成（allReady 从 false 变为 true）时，自动启动加载两级模型
+  // 模型下载完成后自动启动加载
   useEffect(() => {
     if (!prevAllReadyRef.current && allReady && !modelsLoaded && !isLoading) {
       fetch('/api/subtitles/start', { method: 'POST' }).catch(() => {});
@@ -200,7 +202,7 @@ export const SubtitleOverlay: React.FC = () => {
     prevAllReadyRef.current = allReady;
   }, [allReady, modelsLoaded, isLoading]);
 
-  // 当两个模型全部加载完毕且处于运行状态时，自动通知原生端启动或停止 ScreenCaptureKit 音频内录
+  // 模型就绪且处于运行态时启停 ScreenCaptureKit 音频内录
   useEffect(() => {
     try {
       if (modelsLoaded && isRunning && !isPaused) {
@@ -215,10 +217,8 @@ export const SubtitleOverlay: React.FC = () => {
     } catch {}
   }, [modelsLoaded, isRunning, isPaused]);
 
-  // 原文是单一追加流：服务端每来一个 delta 就追加，不在提交句子时重组。
   const continuousSourceText = sourceText;
 
-  // 译文只拼接已 finalized 的完整句；pending 单独提示，不提前显示半句译文。
   const continuousTargetText = useMemo(() => {
     if (targetLang === 'none') return '';
     const separator = targetLang === 'en' ? ' ' : '';
@@ -233,21 +233,19 @@ export const SubtitleOverlay: React.FC = () => {
     [targetRecords, targetLang]
   );
 
-  // 源文流更新或行数档位变化时滚至最新 N 行
   useLayoutEffect(() => {
     if (enStreamRef.current) {
       enStreamRef.current.scrollTop = enStreamRef.current.scrollHeight;
     }
   }, [continuousSourceText, fontSize, showOriginal, linePairs, targetLang, sourceLang]);
 
-  // 译文流追加新译文或行数档位变化时滚至最新 N 行
   useLayoutEffect(() => {
     if (zhStreamRef.current) {
       zhStreamRef.current.scrollTop = zhStreamRef.current.scrollHeight;
     }
   }, [continuousTargetText, fontSize, showOriginal, linePairs, targetLang]);
 
-  // 连接 SSE 服务端实时数据流：原文只追加，译文按句更新；断开直接 fatal，不自动重连。
+  // 连接 SSE 实时数据流
   useEffect(() => {
     const es = new EventSource('/api/subtitles/stream');
 
@@ -284,10 +282,10 @@ export const SubtitleOverlay: React.FC = () => {
       try {
         const data = JSON.parse(e.data);
         if (data.status) applyStatus(data.status);
-        if (typeof data.sourceText === 'string') setSourceText(data.sourceText);
+        if (typeof data.sourceText === 'string') setSourceText(trimSourceTail(data.sourceText));
         if (Array.isArray(data.targetRecords)) {
           setTargetRecords(
-            data.targetRecords.map((r: any) => ({
+            data.targetRecords.slice(-MAX_VISIBLE_RECORDS).map((r: any) => ({
               id: String(r.id),
               source_text: String(r.source_text || ''),
               target_text: String(r.target_text || ''),
@@ -304,10 +302,7 @@ export const SubtitleOverlay: React.FC = () => {
       try {
         const data = JSON.parse(e.data);
         if (typeof data.text === 'string' && data.text) {
-          setSourceText((prev) => {
-            const next = prev + data.text;
-            return next.length > 200000 ? next.slice(-200000) : next;
-          });
+          setSourceText((prev) => trimSourceTail(prev + data.text));
         }
       } catch {
         setFatalError({ stage: 'stream', code: 'BAD_SOURCE_DELTA', message: tRef.current('subtitleErrorBadSourceDelta') });
@@ -333,7 +328,7 @@ export const SubtitleOverlay: React.FC = () => {
             setFatalError({ stage: 'stream', code: 'DUPLICATE_COMMIT', message: `${tRef.current('subtitleErrorDuplicateCommit')}: ${rec.id}` });
             return prev;
           }
-          return [...prev.slice(-199), rec];
+          return [...prev.slice(-(MAX_VISIBLE_RECORDS - 1)), rec];
         });
       } catch {
         setFatalError({ stage: 'stream', code: 'BAD_COMMIT', message: tRef.current('subtitleErrorBadCommit') });
@@ -405,14 +400,10 @@ export const SubtitleOverlay: React.FC = () => {
   }, []);
 
   const handleSelectSourceLang = async (lang: 'en' | 'zh') => {
-    if (lang === sourceLang) {
-      setShowSourceMenu(false);
-      return;
-    }
+    if (lang === sourceLang) return;
     setSourceLang(lang);
-    setShowSourceMenu(false);
     let nextTarget = targetLang;
-    // 同语言不翻译：若切换后 sourceLang === targetLang，目标语言自动切换到 'none'
+    // 同语言不翻译：若切换后 sourceLang === targetLang，自动切为纯原文
     if (targetLang === lang) {
       nextTarget = 'none';
       setTargetLang('none');
@@ -433,8 +424,9 @@ export const SubtitleOverlay: React.FC = () => {
   };
 
   const handleSelectTargetLang = async (lang: 'none' | 'zh' | 'ja' | 'en') => {
+    setOpenMenu(null);
+    if (lang === targetLang) return;
     setTargetLang(lang);
-    setShowTargetMenu(false);
     setSourceText('');
     setTargetRecords([]);
     setFatalError(null);
@@ -452,15 +444,12 @@ export const SubtitleOverlay: React.FC = () => {
     }
   };
 
-  // 窗口位置拖动：交给原生 performDrag(with:) 处理，与 Spotlight / 快捷翻译保持一致
   const handleMouseDownOnHeader = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button') || (e.target as HTMLElement).closest('[data-no-drag]')) {
       return;
     }
-    setShowFontMenu(false);
-    setShowSourceMenu(false);
-    setShowTargetMenu(false);
+    setOpenMenu(null);
     e.preventDefault();
     try {
       (window as any).webkit?.messageHandlers?.subtitleOverlay?.postMessage({
@@ -469,7 +458,6 @@ export const SubtitleOverlay: React.FC = () => {
     } catch {}
   };
 
-  // 窗口右下角尺寸拉伸（宽度平滑缩放，高度按 2+2、3+3、4+4... 行数档位自动吸附）
   const handleMouseDownOnResize = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -506,7 +494,6 @@ export const SubtitleOverlay: React.FC = () => {
     window.addEventListener('mouseup', handleMouseUp);
   };
 
-  // 关闭悬浮窗（原生端将同时发送 stop 卸载全部三个模型并清空历史）
   const handleClose = () => {
     setSourceText('');
     setTargetRecords([]);
@@ -519,7 +506,6 @@ export const SubtitleOverlay: React.FC = () => {
     }
   };
 
-  // 清空当前字幕记录
   const handleClearHistory = async () => {
     setSourceText('');
     setTargetRecords([]);
@@ -529,7 +515,6 @@ export const SubtitleOverlay: React.FC = () => {
     } catch {}
   };
 
-  // 窗口内切换暂停/继续监听状态
   const toggleListening = async () => {
     const endpoint = isRunning ? 'pause' : 'resume';
     try {
@@ -567,7 +552,7 @@ export const SubtitleOverlay: React.FC = () => {
   const readyDiskCount = Math.max(0, 3 - missingModels.length);
   const showLoadingScreen = allReady && (!modelsLoaded || isLoading);
   const activeStepDisplay = Math.min(3, loadingStage + 1);
-  const progressPercent = modelsLoaded ? 100 : Math.min(92, Math.max(20, loadingStage * 30 + 30));
+  const progressPercent = modelsLoaded ? 100 : Math.min(92, Math.max(18, loadingStage * 33 + 22));
 
   const stages = [
     { key: 'asr', label: t('subtitleLoadingStageAsr') },
@@ -575,79 +560,49 @@ export const SubtitleOverlay: React.FC = () => {
     { key: 'trans', label: t('subtitleLoadingStageTrans') },
   ];
 
-  const sourceOptions: Array<{ id: 'en' | 'zh'; label: string }> = [
-    { id: 'en', label: t('subtitleLangEn') },
-    { id: 'zh', label: t('subtitleLangZh') },
-  ];
+  const langFullName = (lang: 'en' | 'zh' | 'ja') =>
+    lang === 'en' ? t('subtitleLangEn') : lang === 'zh' ? t('subtitleLangZh') : t('subtitleLangJa');
 
-  const allTargetLanguages: Array<{
-    id: 'zh' | 'en' | 'ja';
-    labelKey: 'subtitleLangZh' | 'subtitleLangEn' | 'subtitleLangJa';
-  }> = [
-    { id: 'zh', labelKey: 'subtitleLangZh' },
-    { id: 'en', labelKey: 'subtitleLangEn' },
-    { id: 'ja', labelKey: 'subtitleLangJa' },
-  ];
+  const langShortName = (lang: 'en' | 'zh' | 'ja') =>
+    lang === 'en' ? t('subtitleLangShortEn') : lang === 'zh' ? t('subtitleLangShortZh') : t('subtitleLangShortJa');
 
-  const targetOptions = [
-    { id: 'none' as const, label: t('subtitleLangNone') },
-    ...allTargetLanguages
-      .filter((l) => l.id !== sourceLang)
-      .map((l) => ({ id: l.id, label: t(l.labelKey) })),
-  ];
+  const langDisplayName = (lang: 'en' | 'zh' | 'ja') =>
+    compactBar ? langShortName(lang) : langFullName(lang);
 
-  const fontSizeLabel =
-    fontSize === 'small'
-      ? t('subtitleFontSmall')
-      : fontSize === 'large'
-      ? t('subtitleFontLarge')
-      : t('subtitleFontMedium');
+  const sourceOptions: Array<'en' | 'zh'> = ['en', 'zh'];
+  const targetOptions: Array<'none' | 'zh' | 'en' | 'ja'> = (['none', 'zh', 'en', 'ja'] as const).filter(
+    (l) => l !== sourceLang
+  );
 
-  const targetLabel =
-    targetLang === 'none'
-      ? t('subtitleTranslateNone')
-      : targetLang === 'zh'
-      ? t('subtitleTranslateToZh')
-      : targetLang === 'ja'
-      ? t('subtitleTranslateToJa')
-      : t('subtitleTranslateToEn');
+  const pairDisplayText = isNone
+    ? `${langDisplayName(sourceLang)} · ${t('subtitleModeOriginalOnly')}`
+    : `${langDisplayName(sourceLang)} → ${langDisplayName(targetLang)}`;
+
+  const pairTooltip = isNone
+    ? `${sourceLang === 'zh' ? t('subtitleSourceAudioZh') : t('subtitleSourceAudioEn')} · ${t('subtitleTranslateNone')}`
+    : `${langFullName(sourceLang)} → ${langFullName(targetLang)}`;
+
+  const statusTooltip = fatalError
+    ? t('subtitleFatalTitle')
+    : !allReady
+    ? `${t('subtitlePreparingModels')} (${readyDiskCount}/3)`
+    : showLoadingScreen
+    ? `${t('subtitleLoadingModelsTitle')} (${activeStepDisplay}/3)`
+    : isRunning
+    ? t('subtitleRunningTitle')
+    : t('subtitlePaused');
+
+  const statusDotClass = fatalError
+    ? 'bg-red-400/90'
+    : !allReady
+    ? 'bg-amber-300/90 subtitle-breath'
+    : showLoadingScreen
+    ? 'bg-white/75 subtitle-breath'
+    : isRunning
+    ? 'bg-white/[0.88] subtitle-breath'
+    : 'bg-white/30';
 
   const hasAnyContent = Boolean(continuousSourceText || continuousTargetText);
-
-  // 横向选项带：三个控件共用同一条带子，用两位缩写把宽度压进一行。
-  // 带子贴在工具栏下方、盖住字幕区顶部，带下沿的投影压住下面的内容 ——
-  // 它永远落在卡片内部，所以既不会被窗口下沿裁掉，也不需要改窗口高度（不会有抖动）。
-  const optionChips: Array<{ key: string; label: string; title: string; active: boolean; onSelect: () => void }> =
-    openMenu === 'source'
-      ? sourceOptions.map((opt) => ({
-          key: opt.id,
-          label: LANG_CHIP_LABEL[opt.id],
-          title: opt.label,
-          active: sourceLang === opt.id,
-          onSelect: () => handleSelectSourceLang(opt.id),
-        }))
-      : openMenu === 'target'
-      ? targetOptions.map((opt) => ({
-          key: String(opt.id),
-          label: LANG_CHIP_LABEL[opt.id],
-          title: opt.label,
-          active: targetLang === opt.id,
-          onSelect: () => handleSelectTargetLang(opt.id as 'none' | 'zh' | 'ja' | 'en'),
-        }))
-      : openMenu === 'font'
-      ? (['small', 'medium', 'large'] as FontSizePreset[]).map((preset) => ({
-          key: preset,
-          label: preset === 'small' ? 'S' : preset === 'large' ? 'L' : 'M',
-          title:
-            preset === 'small'
-              ? t('subtitleFontSmall')
-              : preset === 'large'
-              ? t('subtitleFontLarge')
-              : t('subtitleFontMedium'),
-          active: fontSize === preset,
-          onSelect: () => setFontSize(preset),
-        }))
-      : [];
 
   const fatalStageLabel = (stage: string) => {
     switch (stage) {
@@ -677,11 +632,7 @@ export const SubtitleOverlay: React.FC = () => {
       return t('subtitleErrorSegmentation');
     }
     if (code.startsWith('TRANSLATION_')) return t('subtitleErrorTranslation');
-    if (
-      code.startsWith('CAPTURE_') ||
-      code.startsWith('FEED_') ||
-      code.startsWith('PCM_')
-    ) {
+    if (code.startsWith('CAPTURE_') || code.startsWith('FEED_') || code.startsWith('PCM_')) {
       return t('subtitleErrorCapture');
     }
     if (
@@ -703,101 +654,84 @@ export const SubtitleOverlay: React.FC = () => {
     return t('subtitleErrorGeneric');
   };
 
+  const fontPresets: Array<{ id: FontSizePreset; label: string }> = [
+    { id: 'small', label: t('subtitleFontSmall') },
+    { id: 'medium', label: t('subtitleFontMedium') },
+    { id: 'large', label: t('subtitleFontLarge') },
+  ];
+
+  const currentFontLabel =
+    fontSize === 'small'
+      ? t('subtitleFontSmall')
+      : fontSize === 'large'
+      ? t('subtitleFontLarge')
+      : t('subtitleFontMedium');
+
+  const modeButtonLabel = isNone
+    ? t('subtitleModeOriginalOnly')
+    : showOriginal
+    ? t('subtitleModeBilingual')
+    : t('subtitleModeTargetOnly');
+
   return (
     <div
       className="w-full h-full flex flex-col select-none bg-transparent font-sans antialiased box-border"
       onClick={() => {
-        if (showFontMenu) setShowFontMenu(false);
-        if (showSourceMenu) setShowSourceMenu(false);
-        if (showTargetMenu) setShowTargetMenu(false);
+        if (openMenu) setOpenMenu(null);
       }}
     >
       <div
-        className="relative w-full h-full rounded-[16px] flex flex-col text-white overflow-hidden border border-white/[0.22]"
-        style={{
-          // 液态玻璃表面：原生材质负责真正的模糊/折射（NSGlassEffectView），
-          // 这里只叠一层很薄的暗色 scrim 保住白字对比，外加顶部高光与内缘亮线。
-          backgroundColor: 'rgba(12, 14, 18, 0.30)',
-          backgroundImage:
-            'linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.035) 34%, rgba(255,255,255,0) 70%)',
-          boxShadow:
-            'inset 0 1px 0 rgba(255,255,255,0.30), inset 0 -1px 0 rgba(255,255,255,0.08), inset 0 0 26px rgba(255,255,255,0.05)',
-        }}
+        className="group relative w-full h-full rounded-[16px] flex flex-col text-white overflow-hidden"
+        style={
+          isNativeOverlay
+            ? undefined
+            : {
+                // 浏览器预览回退：原生窗口下底色、圆角裁切与 0.5px 描边已下沉到 scrimView 同步缩放
+                backgroundColor: 'rgba(18, 18, 22, 0.56)',
+                border: '0.5px solid rgba(255, 255, 255, 0.14)',
+                boxShadow: 'inset 0 0.5px 0 rgba(255, 255, 255, 0.20)',
+              }
+        }
       >
-        {/* 顶部控制栏（固定 38px 高度） */}
+        {/* 顶部控制栏（固定 36px，无硬分割线） */}
         <div
           onMouseDown={handleMouseDownOnHeader}
-          className="h-[38px] flex items-center justify-between px-4 border-b border-white/[0.08] text-[12px] select-none shrink-0"
+          className="h-[36px] flex items-center justify-between px-3.5 gap-2 text-[12px] select-none shrink-0"
         >
-          {/* 左侧：声音源 / 翻译目标语言 / 关闭原文 / 字体大小 */}
-          <div className="flex items-center gap-3.5 text-neutral-100" style={{ textShadow: '0 1px 2px rgba(0,0,0,0.7)' }}>
-            {/* 声音源下拉菜单 */}
-            <div className="relative" data-no-drag>
-              <button
-                type="button"
-                title={sourceLang === 'zh' ? t('subtitleSourceAudioZh') : t('subtitleSourceAudioEn')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowSourceMenu((prev) => !prev);
-                  setShowTargetMenu(false);
-                  setShowFontMenu(false);
-                }}
-                className="flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-white/10 font-medium text-white/95 transition cursor-pointer whitespace-nowrap"
-              >
-                <Volume2 className="w-3.5 h-3.5 text-white/90" />
-                {!compactBar && (
-                  <span>{sourceLang === 'zh' ? t('subtitleSourceAudioZh') : t('subtitleSourceAudioEn')}</span>
-                )}
-                <ChevronDown className="w-3 h-3 text-white/80" />
-                <span
-                  title={
-                    !allReady
-                      ? `${t('subtitlePreparingModels')} (${readyDiskCount}/3)`
-                      : showLoadingScreen
-                      ? `${t('subtitleLoadingModelsTitle')} (${activeStepDisplay}/3)`
-                      : isRunning
-                      ? t('subtitleRunningTitle')
-                      : t('subtitlePaused')
-                  }
-                  className={`w-1.5 h-1.5 rounded-full ml-0.5 ${
-                    !allReady
-                      ? 'bg-amber-400 animate-pulse'
-                      : showLoadingScreen
-                      ? 'bg-cyan-400 animate-pulse'
-                      : isRunning
-                      ? 'bg-emerald-400'
-                      : 'bg-neutral-500'
-                  }`}
-                />
-              </button>
-            </div>
+          {/* 左侧：状态点 + 统一语言对选择器 */}
+          <div className="flex items-center min-w-0" data-no-drag>
+            <button
+              type="button"
+              title={`${pairTooltip} · ${statusTooltip}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenu((prev) => (prev === 'lang' ? null : 'lang'));
+              }}
+              className={`flex items-center gap-2 px-2 py-1 rounded-lg text-[12px] font-medium transition cursor-pointer whitespace-nowrap min-w-0 ${
+                openMenu === 'lang'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-white/[0.92] hover:bg-white/[0.09] hover:text-white'
+              }`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotClass}`} />
+              <span className="truncate">{pairDisplayText}</span>
+              <ChevronDown
+                className={`w-3 h-3 text-white/[0.52] shrink-0 transition-transform duration-150 ${
+                  openMenu === 'lang' ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          </div>
 
-            {/* 翻译目标语言下拉菜单 */}
-            <div className="relative" data-no-drag>
-              <button
-                type="button"
-                title={targetLabel}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowTargetMenu((prev) => !prev);
-                  setShowSourceMenu(false);
-                  setShowFontMenu(false);
-                }}
-                className="flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-white/10 font-medium text-white/95 transition cursor-pointer whitespace-nowrap"
-              >
-                <Globe className="w-3.5 h-3.5 text-white/90" />
-                {!compactBar && <span>{targetLabel}</span>}
-                <ChevronDown className="w-3 h-3 text-white/80" />
-              </button>
-            </div>
-
-            {/* 关闭原文 / 开启原文 开关（不翻译纯字幕模式下锁定且不可点击） */}
+          {/* 右侧：双语/译文切换、字号、清空、暂停/继续、关闭 */}
+          <div className="flex items-center gap-0.5 shrink-0" data-no-drag>
             <button
               type="button"
               disabled={isNone}
               onClick={(e) => {
                 e.stopPropagation();
                 if (isNone) return;
+                setOpenMenu(null);
                 setShowOriginal((prev) => !prev);
               }}
               title={
@@ -807,59 +741,41 @@ export const SubtitleOverlay: React.FC = () => {
                   ? t('subtitleHideOriginal')
                   : t('subtitleShowOriginal')
               }
-              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded transition whitespace-nowrap ${
+              className={`px-2 py-1 rounded-lg text-[12px] font-medium transition whitespace-nowrap ${
                 isNone
-                  ? 'opacity-40 cursor-not-allowed text-neutral-400'
-                  : 'hover:bg-white/10 text-white/90 hover:text-white cursor-pointer'
+                  ? 'opacity-40 cursor-not-allowed text-white/60'
+                  : showOriginal
+                  ? 'bg-white/[0.12] text-white/[0.95] hover:bg-white/[0.18] cursor-pointer'
+                  : 'text-white/[0.66] hover:text-white hover:bg-white/[0.09] cursor-pointer'
               }`}
             >
-              <span className="relative inline-flex items-center justify-center px-1 py-[1px] text-[9px] font-bold leading-none rounded-[3px] border border-white/80 text-white">
-                cc
-                <span
-                  className={`absolute -bottom-0.5 -right-0.5 w-1.5 h-1.5 rounded-full border border-[#222327] ${
-                    showOriginal || isNone ? 'bg-emerald-400' : 'bg-neutral-500'
-                  }`}
-                />
-              </span>
-              <span>{!compactBar && (showOriginal || isNone ? t('subtitleHideOriginal') : t('subtitleShowOriginal'))}</span>
+              {modeButtonLabel}
             </button>
 
-            {/* Aa 字体大小下拉菜单 */}
-            <div className="relative" data-no-drag>
-              <button
-                type="button"
-                title={fontSizeLabel}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowFontMenu((prev) => !prev);
-                  setShowSourceMenu(false);
-                  setShowTargetMenu(false);
-                }}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-white/10 text-white/95 hover:text-white transition cursor-pointer whitespace-nowrap"
-              >
-                <span className="text-[12px] font-semibold tracking-tight">Aa</span>
-                {!compactBar && <span>{fontSizeLabel}</span>}
-                <ChevronDown className="w-3 h-3 text-white/80" />
-              </button>
-            </div>
-          </div>
-
-          {/* 右侧：行数档位标签 / 清空 / 暂停 / 关闭 */}
-          <div className="flex items-center gap-2 text-white/95" style={{ textShadow: '0 1px 2px rgba(0,0,0,0.7)' }}>
-            {allReady && modelsLoaded && !showLoadingScreen && (
-              <span className="text-[11px] font-mono font-medium text-white/95 px-1 select-none">
-                {isSingleTrack ? `${linePairs}L` : `${linePairs}+${linePairs}`}
-              </span>
-            )}
+            <button
+              type="button"
+              title={`Aa · ${currentFontLabel}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenu((prev) => (prev === 'font' ? null : 'font'));
+              }}
+              className={`px-2 py-1 rounded-lg text-[12px] font-semibold tracking-tight transition cursor-pointer whitespace-nowrap ${
+                openMenu === 'font'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-white/[0.78] hover:text-white hover:bg-white/[0.09]'
+              }`}
+            >
+              Aa
+            </button>
 
             {modelsLoaded && hasAnyContent && (
               <button
                 type="button"
                 onClick={handleClearHistory}
                 title={t('subtitleClearHistory')}
-                className="p-1 rounded hover:bg-white/10 text-white/90 hover:text-white transition cursor-pointer"
+                className="p-1.5 rounded-lg text-white/[0.58] hover:text-white hover:bg-white/[0.09] transition cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.8} />
               </button>
             )}
 
@@ -868,9 +784,18 @@ export const SubtitleOverlay: React.FC = () => {
                 type="button"
                 onClick={toggleListening}
                 title={isRunning ? t('subtitlePauseCapture') : t('subtitleResumeCapture')}
-                className="p-1 rounded hover:bg-white/10 text-white/90 hover:text-white transition cursor-pointer"
+                className="p-1.5 rounded-lg text-white/[0.76] hover:text-white hover:bg-white/[0.09] transition cursor-pointer"
               >
-                {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {isRunning ? (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="4.5" width="4" height="15" rx="1" />
+                    <rect x="14" y="4.5" width="4" height="15" rx="1" />
+                  </svg>
+                ) : (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M7.5 4.8v14.4L19 12 7.5 4.8z" />
+                  </svg>
+                )}
               </button>
             )}
 
@@ -878,83 +803,242 @@ export const SubtitleOverlay: React.FC = () => {
               type="button"
               onClick={handleClose}
               title={t('subtitleClose')}
-              className="w-5 h-5 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition cursor-pointer ml-0.5"
+              className="p-1.5 rounded-lg text-white/[0.62] hover:text-white hover:bg-white/[0.12] transition cursor-pointer ml-0.5"
             >
-              <X className="w-3 h-3" strokeWidth={2.5} />
+              <X className="w-3.5 h-3.5" strokeWidth={1.9} />
             </button>
           </div>
         </div>
 
-        {/* 横向选项带：贴在工具栏正下方，盖住字幕区顶部，带下沿的投影压住下面的内容。
-            整条带子永远在卡片内部 —— 不越界、不改窗口尺寸，所以既不会被裁掉也不会抖。 */}
-        {openMenu && (
+        {/* 方案 A 紧凑左对齐语言弹层（贴合触发按钮下方，永不被 NSPanel 裁切；无 backdrop-filter 避免缩放闪白） */}
+        {openMenu === 'lang' && (
           <div
-            data-subtitle-options={openMenu}
+            data-no-drag
+            data-subtitle-options="lang"
             onClick={(e) => e.stopPropagation()}
-            className="absolute left-0 right-0 top-[38px] z-30 flex items-center gap-1.5 px-3 h-[30px] bg-white/[0.03] backdrop-blur-[6px] border-t border-white/[0.09] shadow-[0_10px_18px_-12px_rgba(0,0,0,0.7)]"
+            className={`absolute left-3.5 top-[36px] z-30 rounded-xl text-[12px] ${
+              isCompactPopover
+                ? 'w-[288px] px-2.5 py-1.5 space-y-1'
+                : 'w-[256px] p-2 space-y-1.5'
+            }`}
+            style={{
+              backgroundColor: 'rgba(26, 26, 31, 0.94)',
+              border: '0.5px solid rgba(255, 255, 255, 0.15)',
+              boxShadow: '0 12px 28px rgba(0, 0, 0, 0.44)',
+            }}
           >
-            {optionChips.map((chip) => (
-              <button
-                key={chip.key}
-                type="button"
-                title={chip.title}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  chip.onSelect();
-                  setShowSourceMenu(false);
-                  setShowTargetMenu(false);
-                  setShowFontMenu(false);
-                }}
-                className={`px-2 py-[3px] rounded text-[11px] font-semibold tracking-wide transition-colors ${
-                  chip.active
-                    ? 'bg-emerald-400/20 text-emerald-300 ring-1 ring-inset ring-emerald-400/40'
-                    : 'text-neutral-300 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                {chip.label}
-              </button>
-            ))}
+            {isCompactPopover ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-white/[0.45] text-[12px] shrink-0 ${
+                      uiLang === 'en' ? 'w-[58px]' : 'w-[28px]'
+                    }`}
+                  >
+                    {t('subtitleSourceLabel')}
+                  </span>
+                  <div className="flex-1 grid grid-cols-2 gap-0.5 bg-white/[0.06] p-0.5 rounded-lg">
+                    {sourceOptions.map((lang) => {
+                      const active = sourceLang === lang;
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          title={langFullName(lang)}
+                          onClick={() => handleSelectSourceLang(lang)}
+                          className={`px-2 py-0.5 rounded-md text-[12px] font-medium transition cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white/[0.20] text-white'
+                              : 'text-white/[0.58] hover:text-white'
+                          }`}
+                        >
+                          {langDisplayName(lang)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-white/[0.45] text-[12px] shrink-0 ${
+                      uiLang === 'en' ? 'w-[58px]' : 'w-[28px]'
+                    }`}
+                  >
+                    {t('subtitleTargetLabel')}
+                  </span>
+                  <div
+                    className={`flex-1 grid gap-0.5 bg-white/[0.06] p-0.5 rounded-lg ${
+                      targetOptions.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                    }`}
+                  >
+                    {targetOptions.map((lang) => {
+                      const active = targetLang === lang;
+                      const label = lang === 'none' ? t('subtitleLangNone') : langShortName(lang);
+                      const fullTitle = lang === 'none' ? t('subtitleTranslateNone') : langFullName(lang);
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          title={fullTitle}
+                          onClick={() => handleSelectTargetLang(lang)}
+                          className={`px-1.5 py-0.5 rounded-md text-[12px] font-medium transition cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white/[0.20] text-white'
+                              : 'text-white/[0.58] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <div className="text-[12px] leading-[15px] text-white/[0.45] px-1 mb-1">
+                    {t('subtitleSourceLabel')}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 bg-white/[0.06] p-0.5 rounded-lg">
+                    {sourceOptions.map((lang) => {
+                      const active = sourceLang === lang;
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          title={langFullName(lang)}
+                          onClick={() => handleSelectSourceLang(lang)}
+                          className={`px-2 py-0.5 rounded-md text-[12px] leading-[18px] font-medium transition cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white/[0.20] text-white'
+                              : 'text-white/[0.58] hover:text-white'
+                          }`}
+                        >
+                          {langFullName(lang)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[12px] leading-[15px] text-white/[0.45] px-1 mb-1">
+                    {t('subtitleTargetLabel')}
+                  </div>
+                  <div
+                    className={`grid gap-1 bg-white/[0.06] p-0.5 rounded-lg ${
+                      targetOptions.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                    }`}
+                  >
+                    {targetOptions.map((lang) => {
+                      const active = targetLang === lang;
+                      const label = lang === 'none' ? t('subtitleLangNone') : langFullName(lang);
+                      const fullTitle = lang === 'none' ? t('subtitleTranslateNone') : langFullName(lang);
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          title={fullTitle}
+                          onClick={() => handleSelectTargetLang(lang)}
+                          className={`px-1.5 py-0.5 rounded-md text-[12px] leading-[18px] font-medium transition cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white/[0.20] text-white'
+                              : 'text-white/[0.58] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {openMenu === 'font' && (
+          <div
+            data-no-drag
+            data-subtitle-options="font"
+            onClick={(e) => e.stopPropagation()}
+            className="absolute right-3.5 top-[36px] z-30 p-1 rounded-xl"
+            style={{
+              backgroundColor: 'rgba(26, 26, 31, 0.94)',
+              border: '0.5px solid rgba(255, 255, 255, 0.15)',
+              boxShadow: '0 12px 28px rgba(0, 0, 0, 0.44)',
+            }}
+          >
+            <div className="inline-flex items-center gap-0.5 bg-white/[0.06] p-0.5 rounded-lg">
+              {fontPresets.map((preset) => {
+                const active = fontSize === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setFontSize(preset.id);
+                      setOpenMenu(null);
+                    }}
+                    className={`px-3 py-1 rounded-md text-[12px] font-medium transition cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-white/[0.20] text-white'
+                        : 'text-white/[0.58] hover:text-white'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* 主内容区域 */}
         {fatalError ? (
-          <div className="flex-1 px-5 py-4 flex flex-col justify-center gap-2.5 text-xs select-text">
-            <div className="flex items-center gap-2 text-red-400 font-semibold">
-              <X className="w-4 h-4" />
+          <div className="flex-1 px-5 py-3 flex flex-col justify-center gap-2 text-[12px] select-text">
+            <div className="flex items-center gap-2 text-white/[0.95] font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-red-400/90 shrink-0" />
               <span>{t('subtitleFatalTitle')}</span>
+              <span className="font-mono text-[11px] text-white/[0.38] ml-auto truncate">
+                {fatalStageLabel(fatalError.stage)} · {fatalError.code}
+              </span>
             </div>
-            <div className="font-mono text-[10px] text-red-300/80">
-              {fatalStageLabel(fatalError.stage)} / {fatalError.code}
-            </div>
-            <div className="text-neutral-200 break-words">
+            <div className="text-white/[0.78] break-words leading-snug">
               {fatalMessage(fatalError)}
             </div>
-            <div className="text-neutral-400 text-[11px] leading-snug">{t('subtitleFatalHint')}</div>
-            <div className="pt-1">
+            <div className="flex items-center justify-between gap-3 pt-0.5">
+              <span className="text-white/[0.42] text-[12px] truncate">{t('subtitleFatalHint')}</span>
               <button
                 type="button"
                 onClick={handleClose}
-                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 text-[11px] transition cursor-pointer"
+                className="px-3 py-1 rounded-lg bg-white/[0.12] hover:bg-white/[0.18] text-white text-[12px] font-medium transition cursor-pointer shrink-0"
               >
                 {t('subtitleFatalClose')}
               </button>
             </div>
           </div>
         ) : !allReady ? (
-          <div className="flex-1 px-5 py-3 flex flex-col justify-center gap-2.5 text-xs">
-            <div className="text-neutral-200 font-medium flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="truncate">{t('subtitleModelsNotReady')}</span>
-                <span className="text-neutral-500 text-[11px] truncate">({missingModels.join(', ')})</span>
-              </div>
+          <div className="flex-1 px-5 py-3 flex flex-col justify-center gap-2.5 text-[12px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-white/[0.92] font-medium truncate">
+                {t('subtitleModelsNotReady')}
+              </span>
+              {missingModels.length > 0 && (
+                <span className="text-white/[0.38] text-[11px] font-mono truncate">
+                  {missingModels.join(', ')}
+                </span>
+              )}
             </div>
 
             {downloadState?.active ? (
-              <div className="space-y-1.5 bg-white/[0.03] border border-white/10 rounded-xl p-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <div className="flex items-center gap-1.5 text-cyan-300 truncate">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <div className="flex items-center gap-2 text-white/[0.84] truncate">
+                    <svg className="w-3.5 h-3.5 text-white/[0.75] animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
+                      <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.2" />
+                      <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                    </svg>
                     <span className="truncate">
                       {downloadState.phase === 'probing'
                         ? t('subtitleProbingSource')
@@ -964,19 +1048,20 @@ export const SubtitleOverlay: React.FC = () => {
                     </span>
                   </div>
                   <button
+                    type="button"
                     onClick={handleCancelDownload}
-                    className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 text-red-300 text-[10px] shrink-0 cursor-pointer"
+                    className="px-2.5 py-0.5 rounded-md bg-white/[0.10] hover:bg-white/[0.16] text-white/[0.85] text-[12px] shrink-0 cursor-pointer transition"
                   >
                     {t('subtitleCancelDownloadBtn')}
                   </button>
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div className="w-full h-[2px] rounded-full bg-white/[0.12] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-200"
+                    className="h-full rounded-full bg-white/[0.85] transition-all duration-200"
                     style={{ width: `${Math.max(3, Math.min(100, downloadState.progressPercent || 0))}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between text-[10px] text-neutral-400 font-mono">
+                <div className="flex items-center justify-between text-[11px] text-white/[0.45] tabular-nums">
                   <span>
                     {downloadState.selectedSource
                       ? `${
@@ -985,11 +1070,11 @@ export const SubtitleOverlay: React.FC = () => {
                             : downloadState.selectedSource.id === 'official'
                             ? t('downloadSourceOfficial')
                             : downloadState.selectedSource.name
-                        } (${downloadState.selectedSource.latencyMs}ms)`
+                        } · ${downloadState.selectedSource.latencyMs}ms`
                       : ''}
                   </span>
                   <span>
-                    {(downloadState.downloadedBytes / (1024 * 1024)).toFixed(1)} MB /{' '}
+                    {(downloadState.downloadedBytes / (1024 * 1024)).toFixed(1)} /{' '}
                     {(downloadState.totalBytes / (1024 * 1024)).toFixed(1)} MB ·{' '}
                     {(downloadState.speedBps / (1024 * 1024)).toFixed(2)} MB/s
                   </span>
@@ -997,19 +1082,21 @@ export const SubtitleOverlay: React.FC = () => {
               </div>
             ) : (
               <div className="flex items-center justify-between gap-3 flex-wrap">
-                <span className="text-neutral-400 text-[11px]">{t('subtitleRunDownloadScript')}</span>
+                <span className="text-white/[0.52] text-[12px]">{t('subtitleRunDownloadScript')}</span>
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={handleStartDownload}
-                    className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-medium transition cursor-pointer"
+                    className="px-3 py-1 rounded-lg bg-white/[0.16] hover:bg-white/[0.24] text-white text-[12px] font-medium transition cursor-pointer"
                   >
                     {t('subtitleDownloadAllBtn')}
                   </button>
                   <button
+                    type="button"
                     onClick={handleOpenModelsDir}
-                    className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 text-[11px] flex items-center gap-1 transition cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-white/[0.78] text-[12px] flex items-center gap-1.5 transition cursor-pointer"
                   >
-                    <FolderOpen className="w-3 h-3" />
+                    <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.7} />
                     <span>{t('subtitleOpenModelsDirBtn')}</span>
                   </button>
                 </div>
@@ -1017,89 +1104,102 @@ export const SubtitleOverlay: React.FC = () => {
             )}
           </div>
         ) : showLoadingScreen ? (
-          <div className="flex-1 px-6 py-3 flex flex-col items-center justify-center gap-3 select-none">
-            <div className="w-full max-w-[520px] flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-xs text-neutral-300">
-                <div className="flex items-center gap-2 font-medium">
-                  <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+          /* 方案 A 极简加载态：单色细环 + 2px 纯白细轨 + 行内步骤文字（无卡片无荧光） */
+          <div className="flex-1 px-6 pt-1 pb-3 flex flex-col items-center justify-center select-none">
+            <div className="w-full max-w-[440px] space-y-2.5">
+              <div className="flex items-center justify-between text-[12px]">
+                <div className="flex items-center gap-2 text-white/[0.90] font-medium">
+                  <svg className="w-3.5 h-3.5 text-white/[0.78] animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.2" />
+                    <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                  </svg>
                   <span>{t('subtitleLoadingModelsTitle')}</span>
                 </div>
-                <span className="text-[11px] font-mono text-cyan-300/90">
+                <span className="text-white/[0.45] tabular-nums">
                   {activeStepDisplay} / 3
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
+
+              <div className="w-full h-[2px] rounded-full bg-white/[0.12] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300 ease-out"
+                  className="h-full rounded-full bg-white/[0.85] transition-all duration-300 ease-out"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
-            </div>
 
-            <div className="w-full max-w-[520px] grid grid-cols-3 gap-2">
-              {stages.map((st, idx) => {
-                const isDone = loadingStage > idx;
-                const isCurrent = loadingStage === idx;
-                return (
-                  <div
-                    key={st.key}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] transition-all duration-200 ${
-                      isDone
-                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                        : isCurrent
-                        ? 'bg-cyan-500/10 border-cyan-400/35 text-cyan-200'
-                        : 'bg-white/[0.02] border-white/[0.06] text-neutral-500'
-                    }`}
-                  >
-                    {isDone ? (
-                      <Check className="w-3 h-3 text-emerald-400 shrink-0" strokeWidth={2.5} />
-                    ) : isCurrent ? (
-                      <Loader2 className="w-3 h-3 text-cyan-400 animate-spin shrink-0" />
-                    ) : (
-                      <span className="w-1.5 h-1.5 rounded-full bg-neutral-600 shrink-0 mx-0.5" />
-                    )}
-                    <span className="truncate">{st.label}</span>
-                  </div>
-                );
-              })}
+              <div className="flex items-center justify-center gap-2 text-[12px]">
+                {stages.map((st, idx) => {
+                  const isDone = loadingStage > idx;
+                  const isCurrent = loadingStage === idx;
+                  return (
+                    <React.Fragment key={st.key}>
+                      {idx > 0 && <span className="text-white/[0.20]">·</span>}
+                      <span
+                        className={
+                          isDone
+                            ? 'text-white/[0.55]'
+                            : isCurrent
+                            ? 'text-white/[0.95] font-medium'
+                            : 'text-white/[0.32]'
+                        }
+                      >
+                        {isDone ? `✓ ${st.label}` : st.label}
+                      </span>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
             </div>
           </div>
         ) : (
-          /* 严格等行提词器流：原文/源文 linePairs 行 + 译文 linePairs 行；选“不翻译”时仅展示单轨纯字幕 */
+          /* 严格等行双轨字幕：原文辅（略小柔白常规）、译文主（略大亮白半粗） */
           <div
-            className={`flex-1 px-4 pt-[10px] pb-[12px] flex flex-col justify-between overflow-hidden select-text ${
-              isSingleTrack ? '' : 'gap-[8px]'
+            className={`flex-1 px-5 pt-[6px] pb-[14px] flex flex-col justify-between overflow-hidden select-text ${
+              isSingleTrack ? '' : 'gap-[6px]'
             }`}
           >
             {!hasAnyContent ? (
-              <div
-                className="h-full flex items-center justify-center text-white/85 text-[13px] select-none"
-                style={{ textShadow: '0 1px 2px rgba(0,0,0,0.7)' }}
-              >
-                {isRunning
-                  ? (sourceLang === 'zh' ? t('subtitleWaitingAudioZh') : t('subtitleWaitingAudioEn'))
-                  : t('subtitleCapturePaused')}
+              <div className="h-full flex items-center justify-center gap-2.5 text-white/[0.72] text-[13.5px] select-none">
+                {isRunning && (
+                  <span className="subtitle-eq-live flex items-center gap-[2.5px] text-white/[0.55]" aria-hidden="true">
+                    <span className="subtitle-eq-bar" />
+                    <span className="subtitle-eq-bar" />
+                    <span className="subtitle-eq-bar" />
+                  </span>
+                )}
+                <span>
+                  {isRunning
+                    ? sourceLang === 'zh'
+                      ? t('subtitleWaitingAudioZh')
+                      : t('subtitleWaitingAudioEn')
+                    : t('subtitleCapturePaused')}
+                </span>
               </div>
             ) : (
               <>
-                {/* 上轨：linePairs 行源文字幕连续流（与译文完全统一配色与字重） */}
+                {/* 上轨：源文字幕（双语时退居次要层级；纯原文模式升为主层级） */}
                 {(showOriginal || isNone) && (
                   <div
                     ref={enStreamRef}
                     style={{
-                      height: `${(isNone ? singleTrackLineHeight : fontCfg.enLineHeight) * linePairs}px`,
-                      fontSize: `${isNone ? (sourceLang === 'zh' ? fontCfg.zhFontSize : fontCfg.enFontSize) : fontCfg.enFontSize}px`,
-                      lineHeight: `${(isNone ? singleTrackLineHeight : fontCfg.enLineHeight)}px`,
-                      // 玻璃底与浅色背景上保住高对比：与译文完全统一的纯白双重高对比文字阴影
-                      textShadow: '0 1px 3px rgba(0,0,0,0.85), 0 0 10px rgba(0,0,0,0.6)',
+                      height: `${(isNone ? fontCfg.zhLineHeight : fontCfg.enLineHeight) * linePairs}px`,
+                      fontSize: `${isNone ? fontCfg.zhFontSize : fontCfg.enFontSize}px`,
+                      lineHeight: `${isNone ? fontCfg.zhLineHeight : fontCfg.enLineHeight}px`,
+                      textShadow: isNone
+                        ? '0 1px 2px rgba(0, 0, 0, 0.48)'
+                        : '0 1px 2px rgba(0, 0, 0, 0.42)',
                     }}
-                    className="w-full overflow-y-hidden font-bold text-white tracking-wide break-words scroll-smooth shrink-0"
+                    className={`w-full overflow-y-hidden break-words shrink-0 ${
+                      isNone
+                        ? 'font-semibold text-white/[0.96] tracking-[0.01em]'
+                        : 'font-normal text-white/[0.62] tracking-[0.005em]'
+                    }`}
                   >
                     {continuousSourceText}
                   </div>
                 )}
 
-                {/* 下轨：linePairs 行目标语言翻译连续流（不翻译模式下自动隐藏） */}
+                {/* 下轨：目标语言译文（主层级） */}
                 {!isNone && (
                   <div
                     ref={zhStreamRef}
@@ -1107,13 +1207,13 @@ export const SubtitleOverlay: React.FC = () => {
                       height: `${fontCfg.zhLineHeight * linePairs}px`,
                       fontSize: `${fontCfg.zhFontSize}px`,
                       lineHeight: `${fontCfg.zhLineHeight}px`,
-                      textShadow: '0 1px 3px rgba(0,0,0,0.85), 0 0 10px rgba(0,0,0,0.6)',
+                      textShadow: '0 1px 2px rgba(0, 0, 0, 0.48)',
                     }}
-                    className="w-full overflow-y-hidden font-bold text-white tracking-wide break-words scroll-smooth shrink-0"
+                    className="w-full overflow-y-hidden font-semibold text-white/[0.96] tracking-[0.01em] break-words shrink-0"
                   >
                     {continuousTargetText}
                     {hasPendingTarget && (
-                      <span className="ml-1 text-white/70 font-normal text-[0.8em]">
+                      <span className="ml-1.5 text-white/[0.45] font-normal text-[0.72em]">
                         {t('subtitlePendingTranslation')}
                       </span>
                     )}
@@ -1124,16 +1224,14 @@ export const SubtitleOverlay: React.FC = () => {
           </div>
         )}
 
-        {/* 右下角尺寸调整手柄 */}
+        {/* 右下角拖拽手柄：平时隐藏，悬停面板时浮现 */}
         <div
           onMouseDown={handleMouseDownOnResize}
-          className="absolute bottom-1 right-1 w-4 h-4 cursor-nwse-resize opacity-40 hover:opacity-100 flex items-end justify-end p-0.5 select-none"
+          className="absolute bottom-1 right-1 w-4 h-4 cursor-nwse-resize opacity-0 group-hover:opacity-60 hover:!opacity-100 flex items-end justify-end p-0.5 select-none transition-opacity duration-150"
           title={t('subtitleResizeWindow')}
         >
-          <svg className="w-2.5 h-2.5 text-white/70" viewBox="0 0 6 6" fill="currentColor">
-            <circle cx="5" cy="5" r="0.8" />
-            <circle cx="5" cy="2.5" r="0.8" />
-            <circle cx="2.5" cy="5" r="0.8" />
+          <svg className="w-2.5 h-2.5 text-white/80" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+            <path d="M9 4.5 4.5 9M9 7.8 7.8 9" />
           </svg>
         </div>
       </div>

@@ -175,9 +175,9 @@ const DEFAULT_CONFIG = {
   utteranceMaxMs: 90000,
   // 关闭请求体后等待 done 的硬超时；超时直接 fatal
   utteranceDoneTimeoutMs: 15000,
-  // SaT 句界阈值（0~1）；0.5 为官方默认附近，避免在逗号处过切
+  // SaT 句界阈值（0~1）；终结标点边界在 segmenter 中零前瞻立即提交，非终结边界保留适度前瞻防误切
   segmentThreshold: 0.5,
-  segmentLookaheadTokens: 10,
+  segmentLookaheadTokens: 6,
   sourceLang: 'en',
   targetLang: 'zh',
 };
@@ -627,8 +627,8 @@ class SubtitleAsrEngine {
       session.finished = true;
       session.state = 'finishing';
       try {
-        // 官方已知问题：句尾词需要 ~300ms trailing silence 才会吐出（由 1.0s 缩减至 0.36s，降低收尾 GPU 突发解码开销）
-        req.write(Buffer.alloc(Math.floor(16000 * 0.36) * 2));
+        // 官方已知问题：句尾词需要 ~300ms trailing silence 才会吐出
+        req.write(Buffer.alloc(Math.floor(16000 * 0.30) * 2));
         req.end();
       } catch {}
     };
@@ -682,7 +682,7 @@ class SubtitleService {
     this.asrSession = null;
     this.asrStreamText = ''; // 所有 delta 的精确拼接（用于原文显示 + done 前缀校验）
     this.draft = ''; // 尚未提交给翻译的尾部
-    this.sourceText = ''; // 前端原文流快照（最多保留最近 200k 字符）
+    this.sourceText = ''; // 前端原文流快照（只保留最近 8k 字符，防止长期运行内存与快照膨胀）
     this.targetRecords = []; // 前端译文记录（最多 200 条）
     this.pendingFrames = []; // 收尾 waiting done 期间缓存的 PCM
     this.lastDeltaAt = 0;
@@ -805,8 +805,8 @@ class SubtitleService {
         // 旧版本的 12s/4s 配置是“短话语 + 兜底定稿”时代的值；新流水线使用硬上限与 15s done 超时。
         merged.utteranceMaxMs = 90000;
         merged.utteranceDoneTimeoutMs = 15000;
-        if (!merged.segmentLookaheadTokens || merged.segmentLookaheadTokens <= 4) {
-          merged.segmentLookaheadTokens = 10;
+        if (!merged.segmentLookaheadTokens || merged.segmentLookaheadTokens <= 2 || merged.segmentLookaheadTokens >= 10) {
+          merged.segmentLookaheadTokens = 6;
         }
         // 清理已下线能力的遗留键：Smart Turn 语义端点阈值、已删除的 qwen3_coreml 实验分支。
         const staleKeys = [
@@ -1423,7 +1423,7 @@ class SubtitleService {
     this.clearSessionTimers();
     this.rotationTimer = setInterval(() => {
       this.checkStreamRotation();
-    }, 400);
+    }, 250);
   }
 
   fail(err) {
@@ -1646,7 +1646,7 @@ class SubtitleService {
       tokenizerPath: path.join(SUBTITLE_MODELS_DIR, 'xlmr_tokenizer.json'),
       helper,
       threshold: this.config.segmentThreshold ?? 0.5,
-      lookaheadTokens: this.config.segmentLookaheadTokens ?? 10,
+      lookaheadTokens: this.config.segmentLookaheadTokens ?? 6,
     });
     await segmenter.init();
     this.mlHelper = helper;
@@ -1841,8 +1841,8 @@ class SubtitleService {
 
   appendSourceDelta(text) {
     this.sourceText += text;
-    if (this.sourceText.length > 200000) {
-      this.sourceText = this.sourceText.slice(-200000);
+    if (this.sourceText.length > 8000) {
+      this.sourceText = this.sourceText.slice(-8000);
     }
     this.broadcast('source_delta', { text });
   }
@@ -1873,11 +1873,11 @@ class SubtitleService {
     for (const sentence of sentences) {
       this.commitSentence(sentence);
     }
-    // 断句模型断出句子后及时轮转会话：R2T2 是从首个声音累积计算到最新声音，
-    // 必须在断出 2 句（或 1 句且流已持续 >= 5.2s）后立即轮转，防止长音频累积导致 GPU 显存与算力爆炸
+    // 断句模型断出句子后及时轮转会话：R2T2 在单条 live 流内每次分块都会重算 [0, t] 编码特征，
+    // 断出 2 句（或 1 句且流已持续 >= 3.8s）即轮转，显著降低连续播放时的 Metal GPU 累积发热
     if (this.state === 'listening' && this.asrSession && sentences.length > 0) {
       const elapsed = this.sessionStartedAt ? Date.now() - this.sessionStartedAt : 0;
-      if (this.sentencesSinceSession >= 2 || (this.sentencesSinceSession >= 1 && elapsed >= 5200)) {
+      if (this.sentencesSinceSession >= 2 || (this.sentencesSinceSession >= 1 && elapsed >= 3800)) {
         this.closeAsrSession('sentences');
       }
     }
@@ -2171,8 +2171,16 @@ class SubtitleService {
     const now = Date.now();
     const globalQuietMs = this.lastGlobalDeltaAt ? now - this.lastGlobalDeltaAt : 0;
 
-    // 若说话人已停顿超过 2.2s 且仍有未提交草稿或活动流，触发 idle 收尾将最后一句完整送交翻译
-    if (this.lastGlobalDeltaAt && globalQuietMs >= 2200) {
+    // 句末已有终结标点且短暂停顿 650ms 时直接落盘当前句，无需干等长静音收尾
+    if (this.lastGlobalDeltaAt && globalQuietMs >= 650 && this.draft.trim() && !this.segmentationInFlight) {
+      if (/[.?!。？！…][”"'’）)\]]*$/.test(this.draft.trim())) {
+        this.flushRemainingDraft().catch((err) => this.fail(err));
+        return;
+      }
+    }
+
+    // 若说话人已停顿超过 1.15s 且仍有未提交草稿或活动流，触发 idle 收尾吐出 R2T2 缓冲尾部并送交翻译
+    if (this.lastGlobalDeltaAt && globalQuietMs >= 1150) {
       if (this.asrSession && this.asrStreamText.trim()) {
         this.closeAsrSession('idle');
         return;
@@ -2186,14 +2194,14 @@ class SubtitleService {
     if (!this.asrSession) return;
     const elapsed = this.sessionStartedAt ? now - this.sessionStartedAt : 0;
 
-    // 核心防积压机制：R2T2 单次 live 流是从首个声音累积计算到最新声音，
-    // 将单条流控制在 <= 9.6s（若已切出句子则 >= 5.2s 或累计满 2 句即刻轮转），使单次分块 GPU 耗时恒定，
-    // 杜绝长音频累积导致 GPU 显存与算力爆炸。
-    if (this.sentencesSinceSession >= 2 || (this.sentencesSinceSession >= 1 && elapsed >= 5200)) {
+    // 核心防积压与控温机制：R2T2 单次 live 流是从首个声音累积重算到最新声音，
+    // 将单条流上限由 9.6s 收紧至 6.4s（已切句时 >= 3.8s 或满 2 句立即轮转），
+    // 将 Metal GPU 冗余重算降低约 40%，同时依赖 pendingFrames 与跨会话 draft 保留保证不断词。
+    if (this.sentencesSinceSession >= 2 || (this.sentencesSinceSession >= 1 && elapsed >= 3800)) {
       this.closeAsrSession('sentences');
       return;
     }
-    if (elapsed >= 9600) {
+    if (elapsed >= 6400) {
       this.closeAsrSession('rotate');
     }
   }

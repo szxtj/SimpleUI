@@ -23,6 +23,8 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
     private static let bottomInset: CGFloat = 48
 
     private var webView: WKWebView!
+    private var glassBackgroundView: NSView?
+    private var scrimView: NSView?
     private var webReady = false
     private var navRetryCount = 0
     /// 关窗卸载的核对批次号：每次开/关窗自增，旧的核对链看到编号变了就自行放弃，
@@ -32,11 +34,11 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
     var onVisibilityChanged: ((Bool) -> Void)?
 
     // MARK: - 量化行数（2+2、3+3、4+4...）与排版高度自适应状态
-    // 默认中号字体：顶部栏 38 + 上下内边距 22 + 间距 8 = 68；单对行高 = 26(英) + 28(中) = 54；2+2 行 = 176
-    private var chromeHeight: CGFloat = 68
-    private var pairHeight: CGFloat = 54
+    // 默认中号字体：顶部栏 36 + 上下内边距 20 + 间距 6 = 62；单对行高 = 22(原文) + 28(译文) = 50；2+2 行 = 162
+    private var chromeHeight: CGFloat = 62
+    private var pairHeight: CGFloat = 50
     private var currentLinePairs: Int = 2
-    private var dragRawHeight: CGFloat = 176
+    private var dragRawHeight: CGFloat = 162
 
     // MARK: - 系统音频 160ms 无门控连续流式内录状态
     private var scStream: SCStream?
@@ -57,7 +59,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
     }
 
     init() {
-        let initialHeight: CGFloat = 176
+        let initialHeight: CGFloat = 162
         let panel = SubtitleOverlayPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.defaultPanelWidth, height: initialHeight),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -71,7 +73,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.isMovableByWindowBackground = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.isOpaque = false
         panel.ignoresMouseEvents = false
         panel.hidesOnDeactivate = false
@@ -88,36 +90,51 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
 
     private func setupWebView() {
         guard let panel = window else { return }
+        let radius: CGFloat = 16
         let config = WKWebViewConfiguration()
         let userContent = WKUserContentController()
         userContent.add(WeakScriptMessageHandler(self), name: "subtitleOverlay")
         config.userContentController = userContent
 
-        webView = WKWebView(frame: panel.contentView?.bounds ?? .zero, configuration: config)
+        let bounds = panel.contentView?.bounds ?? .zero
+        webView = WKWebView(frame: bounds, configuration: config)
         webView.autoresizingMask = [.width, .height]
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
+        if #available(macOS 12.0, *) {
+            webView.underPageBackgroundColor = .clear
+        }
+        webView.wantsLayer = true
+        webView.layer?.backgroundColor = NSColor.clear.cgColor
+        webView.layer?.cornerRadius = radius
+        webView.layer?.cornerCurve = .continuous
+        webView.layer?.masksToBounds = true
+
         panel.contentView?.wantsLayer = true
         panel.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
 
-        // 液态玻璃底：先垫一层原生材质，再把透明的 webView 盖上去。
-        // CSS 的 backdrop-filter 只能采到「页面内部」的内容；本页面整体透明、
-        // 面板又浮在别的 App 之上，所以真正的模糊/折射必须由原生材质提供。
-        panel.contentView?.addSubview(makeGlassBackground(in: panel.contentView))
+        // 液态玻璃底 + 原生深色 scrim + 透明 WKWebView 三层分离：
+        // 将深色底 tint、圆角裁切与 0.5px 细描边放在原生层与窗口同步缩放，
+        // 避免 WKWebView 跨进程瓦片晚 1~2 帧提交导致缩放时出现棱角和白块闪烁。
+        let glass = makeGlassBackground(in: panel.contentView, radius: radius)
+        let scrim = makeScrimView(in: panel.contentView, radius: radius)
+        glassBackgroundView = glass
+        scrimView = scrim
+        panel.contentView?.addSubview(glass)
+        panel.contentView?.addSubview(scrim)
         panel.contentView?.addSubview(webView)
     }
 
     /// macOS 26+ 用系统 Liquid Glass（NSGlassEffectView），更早的系统退回
     /// NSVisualEffectView 的 .hudWindow 材质 —— 两者都是 .behindWindow 混合，
     /// 会真实采样面板后面的视频画面。
-    private func makeGlassBackground(in container: NSView?) -> NSView {
-        let radius: CGFloat = 16
+    private func makeGlassBackground(in container: NSView?, radius: CGFloat) -> NSView {
         let bounds = container?.bounds ?? .zero
 
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             // .clear 是给「压在媒体内容上」的档位：比 .regular 透得多，
-            // 底下正在播的视频能透上来，白字靠页面上那层薄 scrim 保住对比。
+            // 底下正在播的视频能透上来，白字靠原生 scrim 层保住对比。
             glass.style = .clear
             glass.cornerRadius = radius
             glass.frame = bounds
@@ -133,8 +150,23 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         fx.autoresizingMask = [.width, .height]
         fx.wantsLayer = true
         fx.layer?.cornerRadius = radius
+        fx.layer?.cornerCurve = .continuous
         fx.layer?.masksToBounds = true
         return fx
+    }
+
+    /// 原生深中性色 scrim 层：与 NSGlassEffectView 同帧缩放，杜绝网页窗口尺寸变化时的棱角与白块。
+    private func makeScrimView(in container: NSView?, radius: CGFloat) -> NSView {
+        let view = NSView(frame: container?.bounds ?? .zero)
+        view.autoresizingMask = [.width, .height]
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor(srgbRed: 18/255, green: 18/255, blue: 22/255, alpha: 0.56).cgColor
+        view.layer?.cornerRadius = radius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        view.layer?.borderWidth = 0.5
+        view.layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
+        return view
     }
 
     func loadContent() {
@@ -192,6 +224,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         let maxW = sFrame.width
         let minW = min(Self.minPanelWidth, maxW)
 
+        let previousPairs = currentLinePairs
         let (clampedPairs, snappedH) = exactHeightForLinePairs(targetPairs, on: screen)
         currentLinePairs = clampedPairs
 
@@ -227,8 +260,19 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
             frame.origin.y = max(sFrame.minY, sFrame.maxY - newH)
         }
 
+        // 禁用 CoreAnimation 隐式动画，确保原生玻璃、scrim 与 webView 边界同步落位，消除缩放时的棱角与白块
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         panel.setFrame(frame, display: true, animate: animate)
-        notifyFrontendLinePairs(clampedPairs)
+        if let contentBounds = panel.contentView?.bounds {
+            glassBackgroundView?.frame = contentBounds
+            scrimView?.frame = contentBounds
+            webView?.frame = contentBounds
+        }
+        CATransaction.commit()
+        if clampedPairs != previousPairs {
+            notifyFrontendLinePairs(clampedPairs)
+        }
     }
 
     func show() {
@@ -566,7 +610,8 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
             if let pairs = dict["linePairs"] as? Int, pairs >= 2 {
                 currentLinePairs = pairs
             }
-            applyQuantizedFrame(targetPairs: currentLinePairs, animate: true)
+            // 透明 WKWebView + 原生玻璃面板在 AppKit animate:true 缩放时易出现瓦片不同步白块，改用瞬时吸附
+            applyQuantizedFrame(targetPairs: currentLinePairs, animate: false)
             if let panel = self.window {
                 dragRawHeight = panel.frame.size.height
             }

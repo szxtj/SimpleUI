@@ -10,6 +10,7 @@ const { Tokenizer } = require('tokenizers');
 const LANG_NAMES = { en: '英语', zh: '中文', ja: '日文' };
 const TRAILING_PUNCT_RE = /^[.?!。？！…，,、；;：:”"’')）\]】》]/;
 const COMMA_END_RE = /[，,、；;：:]$/;
+const TERMINAL_END_RE = /[.?!。？！…][”"'’）)\]]*$/;
 
 export class SatSegmenter {
   constructor({ tokenizerPath, helper, threshold = 0.5, lookaheadTokens = 10 }) {
@@ -26,7 +27,9 @@ export class SatSegmenter {
 
   /**
    * 对 draft 跑一次 SaT，返回可提交的完整句。
-   * final=false：保留最后一段，只提交距离末尾至少 lookaheadTokens 个 token 的边界，且在逗号处抑制短分句过切。
+   * final=false：
+   *   - 已带句末终结标点（.?!。？！…）且模型高置信度确认的边界，立即提交（零 lookahead），避免说完一句还要等下一句开始。
+   *   - 其它非终结边界仍保留至少 lookaheadTokens 个 token 的前瞻，并在逗号处抑制短分句过切。
    * final=true：提交到文本末尾（包括最后一段）。
    */
   async split(draft, { final = false } = {}) {
@@ -64,10 +67,25 @@ export class SatSegmenter {
         boundaries.push(ids.length - 1);
       }
     } else {
-      while (
-        boundaries.length > 0 &&
-        ids.length - 1 - boundaries[boundaries.length - 1] < this.lookaheadTokens
-      ) {
+      const absorbEnd = (idx) => {
+        let end = offsets[idx][1];
+        if (!Number.isFinite(end)) return -1;
+        while (end < text.length && TRAILING_PUNCT_RE.test(text[end])) {
+          end += 1;
+        }
+        return end;
+      };
+      const isConfidentTerminal = (idx) => {
+        const end = absorbEnd(idx);
+        if (end <= 0) return false;
+        const snippet = text.slice(Math.max(0, end - 8), end);
+        return TERMINAL_END_RE.test(snippet) && probs[idx + 1] >= Math.max(this.threshold, 0.52);
+      };
+      while (boundaries.length > 0) {
+        const last = boundaries[boundaries.length - 1];
+        const remainingTokens = ids.length - 1 - last;
+        if (remainingTokens >= this.lookaheadTokens) break;
+        if (isConfidentTerminal(last)) break;
         boundaries.pop();
       }
       // 若窗口已满 (>510 tokens) 但模型未检出高于阈值的句界，选取窗口中后段概率峰值保底切分，防止草稿无限膨胀
