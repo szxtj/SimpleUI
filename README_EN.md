@@ -89,25 +89,25 @@ Every block ships with practical one-click actions tailored for research, writin
 
 ## Three Standalone Workspaces
 
+<p align="center">
+  <img src="docs/assets/wiki-rag-en.png" alt="Offline Wiki RAG and multi-tab side panel (English)" width="920" />
+</p>
+<p align="center">
+  <sub><b>Offline Wiki RAG + Multi-tab Side Panel</b> · Verbatim Kiwix ZIM injection (no summarizing) · clickable citations · raw context inspector</sub>
+</p>
+
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/wiki-rag-en.png" alt="Offline Wiki RAG and multi-tab side panel (English)" width="100%" /><br>
-      <sub><b>Offline Wiki RAG + Multi-tab Side Panel</b><br>Verbatim Kiwix ZIM injection (no summarizing) · clickable citations · raw context inspector</sub>
-    </td>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="docs/assets/folder-search-en.png" alt="Folder Quick Search window (English)" width="100%" /><br>
-      <sub><b>Folder Quick Search (Text + Image Hybrid)</b><br>PDF (page numbers) / docx / pptx / xlsx / code + <b>search photos by sentence</b> · resumable, unloads on close</sub>
+      <sub><b>Folder Quick Search (Text + Image Hybrid)</b><br>PDF / docx / pptx / xlsx + search photos by sentence · unloads on close</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/markdown-editor-en.png" alt="Standalone Markdown editor window (English)" width="100%" /><br>
+      <sub><b>Standalone Markdown Editor</b><br>Edit / Split / Read modes · shares the exact same chat renderer</sub>
     </td>
   </tr>
 </table>
-
-<p align="center">
-  <img src="docs/assets/markdown-editor-en.png" alt="Standalone Markdown editor window (English)" width="840" />
-</p>
-<p align="center">
-  <sub><b>Standalone Markdown Editor</b>: Edit / Split / Read modes · reads and writes real `.md` files with unsaved-change guards · shares the <b>exact same renderer</b> as chat</sub>
-</p>
 
 ---
 

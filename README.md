@@ -89,25 +89,25 @@ SimpleUI 不是又一个套壳聊天框，而是把**一整套端侧 AI 工具**
 
 ## 三大独立工作区
 
+<p align="center">
+  <img src="docs/assets/wiki-rag-cn.png" alt="离线维基 RAG 与多标签侧栏" width="920" />
+</p>
+<p align="center">
+  <sub><b>离线维基 RAG + 多标签侧栏</b> · Kiwix ZIM 原文直注（不摘要、不改写）· 点击引用打开纯净条目 · 一键核对本轮「参考原文」</sub>
+</p>
+
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/wiki-rag-cn.png" alt="离线维基 RAG 与多标签侧栏" width="100%" /><br>
-      <sub><b>离线维基 RAG + 多标签侧栏</b><br>Kiwix ZIM 原文直注（不摘要、不改写）· 点击引用打开纯净条目 · 一键核对本轮「参考原文」</sub>
-    </td>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="docs/assets/folder-search-cn.png" alt="文件夹快速检索窗口" width="100%" /><br>
-      <sub><b>文件夹快速检索（图文混合语义搜索）</b><br>PDF（留页码）/ docx / pptx / xlsx / 代码 + <b>一句话搜图</b> · 断点续建、开窗加载关窗卸载</sub>
+      <sub><b>文件夹快速检索（图文混合语义搜索）</b><br>PDF / docx / pptx / xlsx + 一句话搜图 · 断点续建、关窗卸载</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/assets/markdown-editor-cn.png" alt="独立 Markdown 编辑器窗口" width="100%" /><br>
+      <sub><b>独立 Markdown 编辑器</b><br>编辑 / 分栏 / 浏览三态 · 与对话区共用同一套渲染组件</sub>
     </td>
   </tr>
 </table>
-
-<p align="center">
-  <img src="docs/assets/markdown-editor-cn.png" alt="独立 Markdown 编辑器窗口" width="840" />
-</p>
-<p align="center">
-  <sub><b>独立 Markdown 编辑器</b>：编辑 / 分栏 / 浏览三态 · 直接读写磁盘 `.md` 并保护未保存改动 · 预览区与对话区共用<b>同一套</b>渲染组件</sub>
-</p>
 
 ---
 
