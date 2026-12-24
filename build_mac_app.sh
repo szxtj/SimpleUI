@@ -55,15 +55,8 @@ safe_remove "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 echo "[3/4] Compile native app and bundle runtimes"
-SWIFT_SDK_FLAGS=()
-SDK_PATH="$(xcrun --show-sdk-path)"
-if [ -f "$SDK_PATH/System/Library/Frameworks/AppKit.framework/Headers/NSGlassEffectView.h" ]; then
-    SWIFT_SDK_FLAGS+=(-D HAS_MACOS26_SDK)
-fi
-
 swiftc -O \
     -target arm64-apple-macos15.0 \
-    ${SWIFT_SDK_FLAGS[@]+"${SWIFT_SDK_FLAGS[@]}"} \
     -framework Cocoa \
     -framework WebKit \
     -framework Carbon \
