@@ -131,6 +131,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
     private func makeGlassBackground(in container: NSView?, radius: CGFloat) -> NSView {
         let bounds = container?.bounds ?? .zero
 
+        #if HAS_MACOS26_SDK
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             // .clear 是给「压在媒体内容上」的档位：比 .regular 透得多，
@@ -141,6 +142,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
             glass.autoresizingMask = [.width, .height]
             return glass
         }
+        #endif
 
         let fx = NSVisualEffectView()
         fx.material = .hudWindow
