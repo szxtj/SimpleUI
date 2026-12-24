@@ -1,0 +1,31 @@
+name: Bug Report / 问题反馈
+description: Report a bug or unexpected behavior in SimpleUI / 反馈 Bug 或异常行为
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description / 问题描述
+      description: What happened vs. what you expected? / 实际发生了什么？你期望的行为是什么？
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SimpleUI Version / 版本号
+      placeholder: e.g. v1.0.2 (build 3)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Hardware & macOS / 硬件与系统版本
+      placeholder: e.g. MacBook Air M4, 16 GB, macOS 26.2
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Steps & Logs / 复现步骤与日志
+      description: Optional logs from ~/Library/Logs/simpleui-*.log
+      render: shell
