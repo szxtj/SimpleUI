@@ -293,7 +293,9 @@ class ProcessManager {
         }
         lastLaunchError = nil
         guard FileManager.default.fileExists(atPath: scriptPath) else {
-            lastLaunchError = "Cannot find proxy script at \(scriptPath)."
+            lastLaunchError = AppLocale.isZh
+                ? "未找到本地代理脚本：\(scriptPath)"
+                : "Proxy script not found at \(scriptPath)."
             print(lastLaunchError!)
             completion(false)
             return
@@ -302,7 +304,9 @@ class ProcessManager {
         // Find node executable
         let nodePath = findNodeExecutable()
         guard let node = nodePath else {
-            lastLaunchError = "Node.js runtime not found inside app bundle or PATH."
+            lastLaunchError = AppLocale.isZh
+                ? "未找到内置或系统 Node.js 运行时。"
+                : "Node.js runtime not found inside app bundle or PATH."
             print(lastLaunchError!)
             completion(false)
             return
@@ -334,14 +338,18 @@ class ProcessManager {
                     } else if attempts > 20 {
                         timer.invalidate()
                         if self.lastLaunchError == nil {
-                            self.lastLaunchError = "Local proxy did not respond on http://127.0.0.1:\(self.port) within 6 seconds."
+                            self.lastLaunchError = AppLocale.isZh
+                                ? "本地代理在 6 秒内未响应（http://127.0.0.1:\(self.port)）。"
+                                : "Local proxy did not respond on http://127.0.0.1:\(self.port) within 6 seconds."
                         }
                         completion(false)
                     }
                 }
             }
         } catch {
-            lastLaunchError = "Failed to spawn proxy process: \(error.localizedDescription)"
+            lastLaunchError = AppLocale.isZh
+                ? "启动本地代理失败：\(error.localizedDescription)"
+                : "Failed to start local proxy: \(error.localizedDescription)"
             print(lastLaunchError!)
             completion(false)
         }

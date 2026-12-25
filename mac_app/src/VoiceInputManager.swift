@@ -361,7 +361,7 @@ class VoiceInputManager {
         guard startRecording() else {
             live.abort()
             activeLiveSession = nil
-            emit(.error, 0, "无法访问麦克风")
+            emit(.error, 0, AppLocale.isZh ? "无法访问麦克风" : "Unable to access microphone")
             return
         }
         isCapturing = true
@@ -436,7 +436,7 @@ class VoiceInputManager {
                 // 模型对静音吐了个孤立标点（「。」「，」）→ 按用户要求直接当空，什么都不做
                 emit(.idle, 0, nil)
             } else {
-                emit(.error, 0, "未识别到语音")
+                emit(.error, 0, AppLocale.isZh ? "未识别到语音" : "No speech detected")
             }
             return
         }
@@ -720,7 +720,7 @@ class VoiceInputManager {
 
     private func transcribe(wav: Data, completion: @escaping (Result<Transcript, Error>) -> Void) {
         guard let url = URL(string: "\(ProcessManager.baseURLString)/api/asr/transcribe") else {
-            completion(.failure(VoiceInputError("无效的本地服务地址")))
+            completion(.failure(VoiceInputError(AppLocale.isZh ? "无效的本地服务地址" : "Invalid local service URL")))
             return
         }
         var req = URLRequest(url: url)
@@ -737,7 +737,7 @@ class VoiceInputManager {
             }
             guard let data = data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                completion(.failure(VoiceInputError("转写服务无响应")))
+                completion(.failure(VoiceInputError(AppLocale.isZh ? "转写服务无响应" : "Transcription service did not respond")))
                 return
             }
             if (obj["ok"] as? Bool) == true, let text = obj["text"] as? String {
@@ -745,13 +745,14 @@ class VoiceInputManager {
                 completion(.success(Transcript(text: text, droppedPunctuation: dropped)))
             } else {
                 let code = (obj["error"] as? String) ?? "unknown"
+                let isZh = AppLocale.isZh
                 let msg: String
                 switch code {
-                case "service_not_ready": msg = "语音识别服务未启动"
-                case "upstream_unavailable": msg = "语音识别服务未就绪"
-                case "upstream_timeout": msg = "语音识别超时"
-                case "empty_audio": msg = "录音数据为空"
-                default: msg = "转写失败"
+                case "service_not_ready": msg = isZh ? "语音识别服务未启动" : "Speech recognition service is not running"
+                case "upstream_unavailable": msg = isZh ? "语音识别服务未就绪" : "Speech recognition service is unavailable"
+                case "upstream_timeout": msg = isZh ? "语音识别超时" : "Speech recognition timed out"
+                case "empty_audio": msg = isZh ? "录音数据为空" : "Recorded audio is empty"
+                default: msg = isZh ? "转写失败" : "Transcription failed"
                 }
                 completion(.failure(VoiceInputError(msg)))
             }
@@ -912,7 +913,7 @@ private class LiveAsrSession: NSObject, URLSessionDataDelegate {
 
     private func startSession() {
         guard let url = URL(string: "\(baseURL)/api/asr/live/start?language=\(language)") else {
-            failSession(VoiceInputError("无效的 ASR 服务地址"))
+            failSession(VoiceInputError(AppLocale.isZh ? "无效的 ASR 服务地址" : "Invalid ASR service URL"))
             return
         }
         var req = URLRequest(url: url)
@@ -935,7 +936,10 @@ private class LiveAsrSession: NSObject, URLSessionDataDelegate {
                     let detail = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                         .flatMap { $0 }
                         .flatMap { ($0["error"] as? String) ?? ($0["detail"] as? String) }
-                    self.failSession(VoiceInputError(detail.map { "启动流式识别失败（\($0)）" } ?? "启动流式识别失败"))
+                    let isZh = AppLocale.isZh
+                    self.failSession(VoiceInputError(detail.map {
+                        isZh ? "启动流式识别失败（\($0)）" : "Failed to start live recognition (\($0))"
+                    } ?? (isZh ? "启动流式识别失败" : "Failed to start live recognition")))
                     return
                 }
                 self.sessionId = sid
@@ -1021,10 +1025,10 @@ private class LiveAsrSession: NSObject, URLSessionDataDelegate {
                 self.armFinishWatchdog()
                 self.executeFinishRequest()
             case .aborted:
-                self.failSession(VoiceInputError("流式识别会话已中止"))
+                self.failSession(VoiceInputError(AppLocale.isZh ? "流式识别会话已中止" : "Live recognition session aborted"))
             case .done:
                 DispatchQueue.main.async {
-                    completion(.failure(VoiceInputError("流式识别会话已结束")))
+                    completion(.failure(VoiceInputError(AppLocale.isZh ? "流式识别会话已结束" : "Live recognition session ended")))
                 }
                 self.finishCompletion = nil
             case .finishing:
@@ -1038,7 +1042,7 @@ private class LiveAsrSession: NSObject, URLSessionDataDelegate {
         finishWatchdog?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
-            self.failSession(VoiceInputError("识别超时"))
+            self.failSession(VoiceInputError(AppLocale.isZh ? "识别超时" : "Recognition timed out"))
         }
         finishWatchdog = work
         queue.asyncAfter(deadline: .now() + 75, execute: work)
@@ -1047,7 +1051,7 @@ private class LiveAsrSession: NSObject, URLSessionDataDelegate {
     private func executeFinishRequest() {
         guard let sid = sessionId else { return }
         guard let url = URL(string: "\(baseURL)/api/asr/live/finish?sessionId=\(sid)") else {
-            resolveFinish(.failure(VoiceInputError("无效的 finish URL")))
+            resolveFinish(.failure(VoiceInputError(AppLocale.isZh ? "无效的 finish URL" : "Invalid finish URL")))
             return
         }
         var req = URLRequest(url: url)
@@ -1062,7 +1066,7 @@ private class LiveAsrSession: NSObject, URLSessionDataDelegate {
                 }
                 guard let data = data,
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    self.resolveFinish(.failure(VoiceInputError("识别结果解析失败")))
+                    self.resolveFinish(.failure(VoiceInputError(AppLocale.isZh ? "识别结果解析失败" : "Failed to parse recognition result")))
                     return
                 }
                 if (obj["ok"] as? Bool) == true {

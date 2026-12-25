@@ -321,7 +321,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 guard let display = content.displays.first else {
-                    self.notifyFatal(stage: "capture", code: "NO_DISPLAY", message: "未找到活动显示器")
+                    self.notifyFatal(stage: "capture", code: "NO_DISPLAY", message: AppLocale.isZh ? "未找到活动显示器" : "No active display found")
                     return
                 }
                 let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
@@ -356,7 +356,13 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
                 self.isRecording = true
                 NSLog("[SubtitleOverlay] ✅ 系统音频 160ms 无门控连续内录已启动")
             } catch {
-                self.notifyFatal(stage: "capture", code: "CAPTURE_START_FAILED", message: "启动系统音频内录失败: \(error.localizedDescription)")
+                self.notifyFatal(
+                    stage: "capture",
+                    code: "CAPTURE_START_FAILED",
+                    message: AppLocale.isZh
+                        ? "启动系统音频内录失败: \(error.localizedDescription)"
+                        : "Failed to start system audio capture: \(error.localizedDescription)"
+                )
             }
         }
     }
@@ -394,7 +400,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         var actualLength = 0
         CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &actualLength, dataPointerOut: &dataPointer)
         guard let ptr = dataPointer, actualLength > 0 else {
-            notifyFatal(stage: "capture", code: "AUDIO_BUFFER_EMPTY", message: "系统音频缓冲区为空")
+            notifyFatal(stage: "capture", code: "AUDIO_BUFFER_EMPTY", message: AppLocale.isZh ? "系统音频缓冲区为空" : "System audio buffer is empty")
             return
         }
 
@@ -420,7 +426,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         }
 
         guard !samples.isEmpty else {
-            notifyFatal(stage: "capture", code: "AUDIO_FORMAT_UNSUPPORTED", message: "系统音频格式不受支持")
+            notifyFatal(stage: "capture", code: "AUDIO_FORMAT_UNSUPPORTED", message: AppLocale.isZh ? "系统音频格式不受支持" : "Unsupported system audio format")
             return
         }
 
@@ -436,7 +442,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         samplesLock.unlock()
 
         if overflow {
-            notifyFatal(stage: "capture", code: "CAPTURE_BACKLOG", message: "系统音频发送队列积压超过上限")
+            notifyFatal(stage: "capture", code: "CAPTURE_BACKLOG", message: AppLocale.isZh ? "系统音频发送队列积压超过上限" : "Audio upload queue overflowed")
             return
         }
         drainOutboundQueue()
@@ -484,18 +490,28 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
             self.isSendingFrame = false
             self.samplesLock.unlock()
             if let error = error {
-                self.notifyFatal(stage: "feed", code: "FEED_REQUEST_FAILED", message: "音频上传失败: \(error.localizedDescription)")
+                self.notifyFatal(
+                    stage: "feed",
+                    code: "FEED_REQUEST_FAILED",
+                    message: AppLocale.isZh
+                        ? "音频上传失败: \(error.localizedDescription)"
+                        : "Audio upload failed: \(error.localizedDescription)"
+                )
                 return
             }
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-                self.notifyFatal(stage: "feed", code: "FEED_HTTP_ERROR", message: "音频上传返回 HTTP \(code)")
+                self.notifyFatal(
+                    stage: "feed",
+                    code: "FEED_HTTP_ERROR",
+                    message: AppLocale.isZh ? "音频上传返回 HTTP \(code)" : "Audio upload returned HTTP \(code)"
+                )
                 return
             }
             if let data = data,
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                (obj["ok"] as? Bool) != true {
-                self.notifyFatal(stage: "feed", code: "FEED_REJECTED", message: "字幕服务拒绝音频帧")
+                self.notifyFatal(stage: "feed", code: "FEED_REJECTED", message: AppLocale.isZh ? "字幕服务拒绝音频帧" : "Subtitle service rejected audio frame")
                 return
             }
             self.drainOutboundQueue()

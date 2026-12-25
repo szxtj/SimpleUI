@@ -9,9 +9,9 @@ public enum TranslationServiceMode: String, Codable, CaseIterable, Identifiable,
     public var title: String {
         switch self {
         case .local:
-            return "本地 (Local)"
+            return AppLocale.isZh ? "本地" : "Local"
         case .cloud:
-            return "云端 (Cloud)"
+            return AppLocale.isZh ? "云端" : "Cloud"
         }
     }
 
@@ -81,32 +81,34 @@ public struct TranslationProfileRecord: Identifiable, Codable, Equatable, Hashab
         return nil
     }
 
-    public static let defaultLocalRecords: [TranslationProfileRecord] = [
-        TranslationProfileRecord(
-            name: "SimpleUI (内置模型)",
-            mode: .local,
-            apiEndpoint: "http://127.0.0.1:1235/v1",
-            apiKey: "",
-            selectedModel: "local-model",
-            temperature: 0.2
-        ),
-        TranslationProfileRecord(
-            name: "LM Studio",
-            mode: .local,
-            apiEndpoint: "http://localhost:1234/v1",
-            apiKey: "",
-            selectedModel: "local-model",
-            temperature: 0.2
-        ),
-        TranslationProfileRecord(
-            name: "Ollama",
-            mode: .local,
-            apiEndpoint: "http://localhost:11434/v1",
-            apiKey: "",
-            selectedModel: "qwen2.5:7b",
-            temperature: 0.2
-        ),
-    ]
+    public static var defaultLocalRecords: [TranslationProfileRecord] {
+        [
+            TranslationProfileRecord(
+                name: AppLocale.isZh ? "SimpleUI（内置模型）" : "SimpleUI (Built-in)",
+                mode: .local,
+                apiEndpoint: "http://127.0.0.1:1235/v1",
+                apiKey: "",
+                selectedModel: "local-model",
+                temperature: 0.2
+            ),
+            TranslationProfileRecord(
+                name: "LM Studio",
+                mode: .local,
+                apiEndpoint: "http://localhost:1234/v1",
+                apiKey: "",
+                selectedModel: "local-model",
+                temperature: 0.2
+            ),
+            TranslationProfileRecord(
+                name: "Ollama",
+                mode: .local,
+                apiEndpoint: "http://localhost:11434/v1",
+                apiKey: "",
+                selectedModel: "qwen2.5:7b",
+                temperature: 0.2
+            ),
+        ]
+    }
 
     public static let defaultCloudRecords: [TranslationProfileRecord] = [
         TranslationProfileRecord(

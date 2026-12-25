@@ -217,7 +217,7 @@ public final class TranslationProfileStore: ObservableObject {
             return rawList.compactMap { item in
                 let idStr = item["id"] as? String ?? ""
                 let id = UUID(uuidString: idStr) ?? UUID()
-                let name = (item["name"] as? String) ?? "未命名"
+                let name = (item["name"] as? String) ?? (AppLocale.isZh ? "未命名" : "Untitled")
                 let endpoint = (item["apiEndpoint"] as? String) ?? (mode == .local ? "http://127.0.0.1:1235/v1" : "https://api.deepseek.com/v1")
                 let apiKey = (item["apiKey"] as? String) ?? ""
                 let model = (item["selectedModel"] as? String) ?? (mode == .local ? "gemma-4-26b-a4b-it" : "deepseek-flash")

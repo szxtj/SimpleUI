@@ -469,8 +469,9 @@ class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNa
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
-        panel.prompt = "选择"
-        panel.message = "请选择知识库文件 (.zim)"
+        let isZh = AppLocale.isZh
+        panel.prompt = isZh ? "选择" : "Choose"
+        panel.message = isZh ? "请选择知识库文件 (.zim)" : "Choose a Wikipedia archive (.zim)"
         panel.allowsOtherFileTypes = true
 
         if let exts = allowedExtensions, !exts.isEmpty {
@@ -517,8 +518,9 @@ class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNa
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.prompt = "选择"
-        panel.message = "请选择项目所在文件夹"
+        let isZh = AppLocale.isZh
+        panel.prompt = isZh ? "选择" : "Choose"
+        panel.message = isZh ? "请选择项目所在文件夹" : "Choose the project folder"
 
         if let rawPath = currentPath, !rawPath.isEmpty {
             let expandedPath = (rawPath as NSString).expandingTildeInPath

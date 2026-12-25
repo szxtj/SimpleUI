@@ -57,7 +57,7 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
             backing: .buffered,
             defer: false
         )
-        p.title = "文件夹检索"
+        p.title = AppLocale.isZh ? "文件夹检索" : "Folder Search"
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
         p.isMovableByWindowBackground = true

@@ -270,7 +270,7 @@ public class OCRManager: NSObject {
                     case .success(let payload):
                         let text = payload.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         if text.isEmpty {
-                            self.showHUD(state: .error("未识别到文字"))
+                            self.showHUD(state: .error(AppLocale.isZh ? "未识别到文字" : "No text recognized"))
                             return
                         }
                         // 一键写入系统剪贴板
@@ -347,7 +347,7 @@ public class OCRManager: NSObject {
             }
 
             guard let http = resp as? HTTPURLResponse else {
-                completion(.failure(.networkError("无效响应")))
+                completion(.failure(.networkError(AppLocale.isZh ? "无效响应" : "Invalid response")))
                 return
             }
 
