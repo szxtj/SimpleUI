@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Preserve caller's node (e.g. actions/setup-node / nvm / fnm) before prepending Homebrew.
+CALLER_NODE_BIN="${NODE_BIN_OVERRIDE:-$(command -v node 2>/dev/null || true)}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 unset NODE_OPTIONS
 
@@ -203,7 +205,7 @@ ensure_audiocpp_runtime
 # Bundle a relocatable Node runtime (cached in /tmp).
 ensure_node_runtime() {
   local NODE_BIN
-  NODE_BIN="$(command -v node 2>/dev/null || true)"
+  NODE_BIN="${CALLER_NODE_BIN:-$(command -v node 2>/dev/null || true)}"
   if [ -z "$NODE_BIN" ]; then
     echo "  warn: node not found, skipping bundled runtime" >&2
     return 0

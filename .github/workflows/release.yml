@@ -136,7 +136,9 @@ jobs:
         if: steps.meta.outputs.skip == 'false'
         env:
           CI_SKIP_METAL_CHECK: "1"
-        run: ./build_mac_app.sh
+        run: |
+          rm -rf /tmp/simpleui_node_runtime_cache
+          NODE_BIN_OVERRIDE="$(command -v node)" ./build_mac_app.sh
 
       - name: Verify bundle version, localizations & signature
         if: steps.meta.outputs.skip == 'false'
