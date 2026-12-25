@@ -6,22 +6,29 @@ Thank you for your interest in SimpleUI! Bug fixes, documentation improvements, 
 
 ## Development Setup / 开发环境
 
-- **Node.js** ≥ 18
-- **macOS 15+** with Xcode Command Line Tools (for native Swift app builds)
+- **Node.js** ≥ 22.6 (24 recommended, matching CI)
+- **macOS 15+** with Xcode Command Line Tools (for native Swift app builds; macOS 26 SDK required for `NSGlassEffectView`)
 
 ```bash
 npm install
-./start.sh dev          # Frontend dev server / 前端开发模式
+./start.sh dev          # Frontend + backend proxy dev mode / 前后端开发模式
 ./build_mac_app.sh      # Build SimpleUI.app / 构建原生应用
 ```
 
 ## Checks Before PR / 提交前自检
 
 ```bash
-npm run build           # TypeScript + Vite build
-npm run test:backend    # Backend regression suite
-npm run test:subtitles  # Subtitle segmentation smoke test
-npm run version:check   # Verify version.json sync (if version changed)
+npm run version:check   # Verify version.json sync / 校验版本号同步
+npm run test            # Markdown pipeline unit tests / Markdown 管道单测
+npm run test:backend    # Backend regression suite / 后端回归测试
+npm run test:virtual    # Virtual window tests / 虚拟窗口测试
+npm run build           # TypeScript + Vite build / 类型检查与构建
+```
+
+Local-only smoke test (requires compiled `bin/subtitle_ml_helper` and downloaded subtitle models; not run in CI):
+
+```bash
+npm run test:subtitles  # Subtitle segmentation smoke test / 字幕断句本地冒烟测试
 ```
 
 ## Conventions / 约定

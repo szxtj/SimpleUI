@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: SimpleUI Version / 版本号
-      placeholder: e.g. v1.0.2 (build 3)
+      placeholder: e.g. v1.0.3 (build 4)
     validations:
       required: true
   - type: input

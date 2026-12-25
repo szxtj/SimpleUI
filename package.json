@@ -2,8 +2,11 @@
   "name": "simpleui",
   "private": true,
   "license": "Apache-2.0",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
   "scripts": {
     "dev": "vite",
     "prebuild": "node scripts/prepare_pyodide.js",

@@ -168,7 +168,7 @@ SimpleUI 不是又一个套壳聊天框，而是把**一整套端侧 AI 工具**
 
 ### 方式二：从源码运行 / 打包
 
-环境要求：Node.js ≥ 18、macOS 15+（构建原生 App 需 Xcode Command Line Tools）。
+环境要求：Node.js ≥ 22.6（推荐 24）、macOS 15+（构建原生 App 需 Xcode Command Line Tools，macOS 26 SDK 以支持 Liquid Glass）。
 
 ```bash
 ./start.sh                 # 一键启动 Web 预览

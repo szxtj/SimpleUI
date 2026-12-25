@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const proxyPort = process.env.PORT || '31235';
+const proxyTarget = `http://127.0.0.1:${proxyPort}`;
+
 export default defineConfig({
   plugins: [react()],
   worker: {
@@ -17,15 +20,15 @@ export default defineConfig({
     },
     proxy: {
       '/v1': {
-        target: 'http://127.0.0.1:1235',
+        target: proxyTarget,
         changeOrigin: true,
       },
       '/health': {
-        target: 'http://127.0.0.1:1235',
+        target: proxyTarget,
         changeOrigin: true,
       },
-      '/api/wiki': {
-        target: 'http://127.0.0.1:31235',
+      '/api': {
+        target: proxyTarget,
         changeOrigin: true,
       },
     },

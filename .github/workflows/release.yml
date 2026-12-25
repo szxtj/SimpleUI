@@ -70,11 +70,11 @@ jobs:
 
       - name: Install dependencies & run test suites
         if: steps.meta.outputs.skip == 'false'
+        # Note: npm run test:subtitles requires locally downloaded CoreML models, so run it locally.
         run: |
           npm ci
           npm run test
           npm run test:backend
-          npm run test:subtitles
           npm run test:virtual
 
       - name: Download prebuilt Python/MLX runtimes
@@ -138,7 +138,7 @@ jobs:
           CI_SKIP_METAL_CHECK: "1"
         run: ./build_mac_app.sh
 
-      - name: Verify bundle version & signature
+      - name: Verify bundle version, localizations & signature
         if: steps.meta.outputs.skip == 'false'
         run: |
           SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/SimpleUI.app/Contents/Info.plist)"
@@ -146,6 +146,9 @@ jobs:
           echo "App bundle version: ${SHORT_VER} (build ${BUILD_VER})"
           test "$SHORT_VER" = "${{ steps.meta.outputs.version }}"
           test "$BUILD_VER" = "${{ steps.meta.outputs.build }}"
+          plutil -lint \
+            build/SimpleUI.app/Contents/Resources/en.lproj/InfoPlist.strings \
+            build/SimpleUI.app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
           codesign --verify --deep --strict build/SimpleUI.app
 
       - name: Package DMG & compute SHA-256

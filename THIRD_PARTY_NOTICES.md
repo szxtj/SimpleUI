@@ -26,6 +26,10 @@ This repository and its packaged macOS application bundle or invoke third-party 
 | **@huggingface/transformers** | `4.3.2` | Apache-2.0 | <https://github.com/huggingface/transformers.js> |
 | **sharp** | `0.35.5` | Apache-2.0 | <https://github.com/lovell/sharp> |
 | **tokenizers** | `0.23.2` | Apache-2.0 | <https://github.com/huggingface/tokenizers> |
+| **lucide-react** | `1.47.0` | ISC | <https://github.com/lucide-icons/lucide> |
+| **node-html-parser** | `9.0.4` | MIT | <https://github.com/taoqf/node-html-parser> |
+| **React / React DOM** | `19.3.0` | MIT | <https://github.com/facebook/react> |
+| **react-markdown / rehype-katex / remark-*** | various | MIT | `remarkjs` ecosystem |
 
 ## On-Demand Models & Optional External Engines
 

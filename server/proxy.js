@@ -29,9 +29,13 @@ const MIME_TYPES = {
   '.mjs': 'application/javascript; charset=utf-8',
 };
 
+const VITE_PORT = parseInt(process.env.VITE_PORT || '5173', 10);
+
 const ALLOWED_CORS_ORIGINS = new Set([
   `http://127.0.0.1:${PORT}`,
   `http://localhost:${PORT}`,
+  `http://127.0.0.1:${VITE_PORT}`,
+  `http://localhost:${VITE_PORT}`,
   'http://127.0.0.1:5173',
   'http://localhost:5173',
 ]);

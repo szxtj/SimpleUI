@@ -168,7 +168,7 @@ Grab the latest `SimpleUI-v*-arm64.dmg` from [Releases](https://github.com/szxtj
 
 ### Option 2: Run or Build from Source
 
-Requires Node.js ≥ 18 and macOS 15+ (plus Xcode Command Line Tools for native app builds).
+Requires Node.js ≥ 22.6 (24 recommended) and macOS 15+ (plus Xcode Command Line Tools with macOS 26 SDK for native app builds with Liquid Glass).
 
 ```bash
 ./start.sh                 # One-command web preview
