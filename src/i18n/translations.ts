@@ -29,6 +29,7 @@ export const translations = {
     // ChatView
     greetingTitle: '你好，今天有什么想探讨的？',
     greetingSubtitle: '本地优先的离线 AI Studio · 多模型集成 · 知识库 · 语音与字幕',
+    firstRunNoModelHint: '尚未就绪任何聊天模型 · 前往下载 Qwen3.5 9B 或配置 DeepSeek API',
     defaultPrompt1Title: '复杂数学与微积分推导',
     defaultPrompt1Desc: '求解不定积分与傅里叶变换公式',
     defaultPrompt1Content: '请推导并计算高斯积分 $\\int_{-\\infty}^{\\infty} e^{-x^2} dx$，并用 LaTeX 给出详细步骤。',
@@ -874,6 +875,7 @@ export const translations = {
     // ChatView
     greetingTitle: 'Hello, what would you like to explore today?',
     greetingSubtitle: 'A local-first offline AI Studio · Multi-model · Knowledge · Speech & Subtitles',
+    firstRunNoModelHint: 'No chat model ready yet · Download Qwen3.5 9B or add a DeepSeek API key',
     defaultPrompt1Title: 'Math & Calculus Derivation',
     defaultPrompt1Desc: 'Solve indefinite integrals & Fourier transforms',
     defaultPrompt1Content: 'Please derive and calculate the Gaussian integral $\\int_{-\\infty}^{\\infty} e^{-x^2} dx$, showing detailed steps in LaTeX.',

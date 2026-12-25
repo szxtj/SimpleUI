@@ -1743,7 +1743,7 @@ class SessionService {
       if (err?.name === 'AbortError' || signal.aborted) return;
       failTurn(
         err?.message?.includes('fetch failed')
-          ? `Failed to connect to model server at ${endpoint}. Please ensure it is running.`
+          ? `Failed to connect to model server at ${endpoint}. Open Settings → Chat Model to download a local model or configure DeepSeek API.`
           : err?.message || 'Network request failed'
       );
       return;

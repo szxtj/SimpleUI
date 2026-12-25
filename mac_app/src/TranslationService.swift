@@ -7,7 +7,7 @@ public protocol TranslationServiceProtocol: Sendable {
 
 extension TranslationServiceProtocol {
     public func translate(text: String, mode: TranslationMode) async throws -> String {
-        let baseLang = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? "zh"
+        let baseLang = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? (AppLocale.isZh ? "zh" : "en")
         return try await translate(text: text, mode: mode, baseLang: baseLang)
     }
 }
@@ -66,7 +66,7 @@ public struct TranslationService: TranslationServiceProtocol {
     }
 
     public func translate(text: String, mode: TranslationMode) async throws -> String {
-        let baseLang = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? "zh"
+        let baseLang = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? (AppLocale.isZh ? "zh" : "en")
         return try await translate(text: text, mode: mode, baseLang: baseLang)
     }
 

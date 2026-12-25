@@ -333,13 +333,13 @@ class VoiceInputManager {
                         guard self.rightCommandDown else { return }
                         self.beginCapture()
                     } else {
-                        self.emit(.error, 0, "未获得麦克风权限")
+                        self.emit(.error, 0, AppLocale.isZh ? "未获得麦克风权限" : "Microphone permission not granted")
                     }
                 }
             }
             return
         default:
-            emit(.error, 0, "未获得麦克风权限")
+            emit(.error, 0, AppLocale.isZh ? "未获得麦克风权限" : "Microphone permission not granted")
             return
         }
 

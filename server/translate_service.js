@@ -109,9 +109,31 @@ const BASE_MODEL_IDS = {
   'qwen-qa': 'Qwen3.5-9B-MLX-4bit',
 };
 
+function detectDefaultBaseLang() {
+  try {
+    const settingsFile = path.join(userConfigDir, 'settings.json');
+    if (fs.existsSync(settingsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(settingsFile, 'utf-8'));
+      if (parsed?.language === 'zh') return 'zh';
+      if (parsed?.language === 'en') return 'en';
+    }
+  } catch {
+    // ignore
+  }
+  const envLang = String(process.env.LC_ALL || process.env.LANG || '').toLowerCase();
+  if (envLang.startsWith('zh')) return 'zh';
+  if (envLang.startsWith('en')) return 'en';
+  try {
+    const intlLocale = String(Intl.DateTimeFormat().resolvedOptions().locale || '').toLowerCase();
+    return intlLocale.startsWith('zh') ? 'zh' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
 export const DEFAULT_TRANSLATE_CONFIG = {
-  // 基准语言视角：决定「中译英」还是「英译中」的目标语言
-  baseLang: 'zh',
+  // 基准语言视角：决定「中译英」还是「英译中」的目标语言（首次无配置时跟随系统/应用语言）
+  baseLang: detectDefaultBaseLang(),
   // 快速模式空闲多久卸载自己的 1248 进程（分钟，0 = 不自动卸载）
   quickIdleUnloadMin: 30,
 };

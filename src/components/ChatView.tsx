@@ -437,6 +437,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   {t('greetingSubtitle')}
                 </p>
 
+                {modelServiceState === 'offline' && onOpenModelSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenModelSettings}
+                    className="mb-4 inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/15 text-xs font-medium text-amber-700 dark:text-amber-300 transition-colors cursor-pointer"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 flex-shrink-0" />
+                    <span>{t('firstRunNoModelHint')}</span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                )}
+
                 {/* Quick suggestion cards */}
                 <div className="w-full grid grid-cols-1 gap-2 cq-md:gap-2.5 text-left">
                   {quickPrompts.map((p, idx) => (

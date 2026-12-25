@@ -148,7 +148,7 @@ function proxyRequest(req, res, targetUrl) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           error: {
-            message: `Failed to connect to model server at ${targetUrl}. Please ensure it is running.`,
+            message: `Failed to connect to model server at ${targetUrl}. Open Settings → Chat Model to download a local model or configure DeepSeek API.`,
             code: 'upstream_unavailable',
           },
         }));

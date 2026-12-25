@@ -312,7 +312,7 @@ public class OCRManager: NSObject {
 
         var errorDescription: String? {
             switch self {
-            case .modelMissing: return "模型未下载"
+            case .modelMissing: return AppLocale.isZh ? "模型未下载" : "OCR model not downloaded"
             case .serverError(let s): return s
             case .networkError(let s): return s
             }
@@ -324,7 +324,7 @@ public class OCRManager: NSObject {
         completion: @escaping (Result<RecognizePayload, OCRError>) -> Void
     ) {
         guard let url = URL(string: "\(ProcessManager.baseURLString)/api/ocr/recognize") else {
-            completion(.failure(.networkError("URL 无效")))
+            completion(.failure(.networkError(AppLocale.isZh ? "URL 无效" : "Invalid URL")))
             return
         }
 
@@ -335,7 +335,7 @@ public class OCRManager: NSObject {
 
         let bodyObj: [String: Any] = ["imagePath": imagePath]
         guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
-            completion(.failure(.networkError("序列化请求失败")))
+            completion(.failure(.networkError(AppLocale.isZh ? "序列化请求失败" : "Failed to encode request")))
             return
         }
         req.httpBody = bodyData

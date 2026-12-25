@@ -59,6 +59,38 @@ jobs:
             -import-objc-header mac_app/src/SimpleUIBridging.h \
             mac_app/src/*.swift
 
+      - name: Check bundled binary macOS deployment targets (minos <= 15.0)
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys
+          bad = []
+          for root in ["bin/kiwix", "bin/audiocpp", "bin/llama"]:
+              if not os.path.isdir(root):
+                  continue
+              for dp, _, fns in os.walk(root):
+                  for fn in fns:
+                      fp = os.path.join(dp, fn)
+                      if os.path.islink(fp):
+                          continue
+                      if not (fn.endswith((".dylib", ".so")) or os.access(fp, os.X_OK)):
+                          continue
+                      try:
+                          out = subprocess.check_output(["otool", "-l", fp], text=True, stderr=subprocess.DEVNULL)
+                      except Exception:
+                          continue
+                      for line in out.splitlines():
+                          if "minos " in line:
+                              mv = line.split("minos ")[1].strip()
+                              parts = tuple(int(x) for x in mv.split(".")[:2])
+                              if parts > (15, 0):
+                                  bad.append((mv, fp))
+                              break
+          if bad:
+              print("ERROR: binaries with minos > 15.0 found:", bad, file=sys.stderr)
+              sys.exit(1)
+          print("All committed binaries in bin/ have minos <= 15.0")
+          PY
+
       - name: Run unit & regression tests
         # Note: npm run test:subtitles requires locally built bin/subtitle_ml_helper
         # and downloaded CoreML subtitle models, so it is run locally rather than in CI.

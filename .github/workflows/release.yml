@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RUNTIMES_TAG: runtimes-v1
+  RUNTIMES_TAG: runtimes-v2
 
 jobs:
   build-and-release:
@@ -150,6 +150,46 @@ jobs:
             build/SimpleUI.app/Contents/Resources/en.lproj/InfoPlist.strings \
             build/SimpleUI.app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
           codesign --verify --deep --strict build/SimpleUI.app
+          python3 - <<'PY'
+          import os, subprocess, sys
+          ALLOW_OPTIONAL_26 = ("mlx_lm_maple/_maple_native.cpython-312-darwin.so",)
+          bad = []
+          roots = [
+              "build/SimpleUI.app/Contents/MacOS",
+              "build/SimpleUI.app/Contents/Resources/bin",
+              "build/SimpleUI.app/Contents/Resources/node",
+              "build/SimpleUI.app/Contents/Resources/llama",
+              "build/SimpleUI.app/Contents/Resources/asr",
+              "build/SimpleUI.app/Contents/Resources/server/tts/python/lib/python3.12/site-packages/mlx",
+              "build/SimpleUI.app/Contents/Resources/server/maple-mlx/lib/python3.12/site-packages/mlx",
+              "build/SimpleUI.app/Contents/Resources/server/maple-mlx/lib/python3.12/site-packages/mlx_lm_maple",
+          ]
+          for root in roots:
+              if not os.path.isdir(root):
+                  continue
+              for dp, _, fns in os.walk(root):
+                  for fn in fns:
+                      fp = os.path.join(dp, fn)
+                      if os.path.islink(fp):
+                          continue
+                      if not (fn.endswith((".dylib", ".so")) or os.access(fp, os.X_OK)):
+                          continue
+                      try:
+                          out = subprocess.check_output(["otool", "-l", fp], text=True, stderr=subprocess.DEVNULL)
+                      except Exception:
+                          continue
+                      for line in out.splitlines():
+                          if "minos " in line:
+                              mv = line.split("minos ")[1].strip()
+                              parts = tuple(int(x) for x in mv.split(".")[:2])
+                              if parts > (15, 0) and not any(fp.endswith(a) for a in ALLOW_OPTIONAL_26):
+                                  bad.append((mv, fp))
+                              break
+          if bad:
+              print("ERROR: bundled binaries with minos > 15.0 found:", bad, file=sys.stderr)
+              sys.exit(1)
+          print("All required bundled binaries satisfy minos <= 15.0")
+          PY
 
       - name: Package DMG & compute SHA-256
         if: steps.meta.outputs.skip == 'false'

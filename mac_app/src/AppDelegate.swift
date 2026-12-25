@@ -67,14 +67,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Start Proxy if needed and show Main Window
         // 注意：字幕窗口（subtitleOverlayController）严格按需加载，启动时不预加载 WebView 或后台模型
-        ProcessManager.shared.startProxyIfNeeded { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.mainWindowController.loadContent()
-                self?.mainWindowController.showAndFocus()
-                self?.spotlightController.loadContent()
-                self?.voiceOverlayController.loadContent()
-            }
-        }
+        startBackendAndLoadUI()
 
         // Register Global HotKeys (Option + Space for Spotlight, Control + Space for Translator, Command + Shift + 2 for OCR)
         HotKeyManager.shared.onTrigger = { [weak self] in
@@ -123,6 +116,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.statusBarController?.updateSubtitleActiveState(visible)
         }
         statusBarController.setup()
+    }
+
+    private func startBackendAndLoadUI() {
+        ProcessManager.shared.startProxyIfNeeded { [weak self] success in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if success {
+                    self.mainWindowController.loadContent()
+                    self.mainWindowController.showAndFocus()
+                    self.spotlightController.loadContent()
+                    self.voiceOverlayController.loadContent()
+                } else {
+                    self.presentProxyStartupFailureAlert()
+                }
+            }
+        }
+    }
+
+    private func presentProxyStartupFailureAlert() {
+        let isZh = AppLocale.isZh
+        let detail = ProcessManager.shared.lastLaunchError ?? (isZh ? "本地代理进程未响应（端口 31235）。" : "Local proxy service did not respond on port 31235.")
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = isZh ? "SimpleUI 本地服务启动失败" : "Failed to Start SimpleUI Local Service"
+        alert.informativeText = isZh
+            ? "\(detail)\n\n请检查端口 31235 是否被占用，或查看日志 ~/Library/Logs/simpleui-*.log。"
+            : "\(detail)\n\nPlease check if port 31235 is in use, or inspect ~/Library/Logs/simpleui-*.log."
+        alert.addButton(withTitle: isZh ? "重试" : "Retry")
+        alert.addButton(withTitle: isZh ? "退出" : "Quit")
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            startBackendAndLoadUI()
+        } else {
+            NSApp.terminate(nil)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

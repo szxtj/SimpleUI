@@ -148,9 +148,12 @@ export const DEFAULT_DEEPSEEK_CONFIG: DeepSeekProviderConfig = {
  */
 export const TRANSLATOR_GATEWAY_ENDPOINT = 'http://127.0.0.1:31235/api/translate/v1';
 
-export function buildTranslatorGatewayPayload(clipboardQuickTranslate: boolean = false) {
+export function buildTranslatorGatewayPayload(
+  clipboardQuickTranslate: boolean = false,
+  baseLang?: 'zh' | 'en'
+) {
   return {
-    baseLang: 'zh',
+    ...(baseLang ? { baseLang } : {}),
     // 原生悬浮窗读取剪贴板的开关；缺省 false，即功能默认关闭。
     clipboardQuickTranslate,
     activeProvider: 'gateway',

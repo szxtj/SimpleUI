@@ -26,7 +26,7 @@ await test('qwen-qa binaryBasename matches mlx_vlm.server across server and Swif
   assert.match(pmSrc, /"\/tmp\/qwen_qa_server\.pid"/);
   assert.match(pmSrc, /"\/tmp\/simpleui_embed_worker\.pid"/);
   assert.doesNotMatch(pmSrc, /\/\/ Maple 用/);
-  assert.match(pmSrc, /pkill -f "mlx_\(lm\|vlm\)\[\. \]server"/);
+  assert.match(pmSrc, /kill_if_owned "mlx_\(lm\|vlm\)\[\. \]server" "SimpleUI\|qwen35-9b-mlx\|maple-preview-2bit-mlx"/);
 });
 
 // 2. proxy.js security & path rewrite checks

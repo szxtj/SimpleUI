@@ -39,9 +39,10 @@ if [ ! -x "$AUDIOCPP_DIR/build/bin/audiocpp_server" ]; then
     fi
     echo "==> 克隆 audio.cpp 到 $AUDIOCPP_DIR"
     [ -d "$AUDIOCPP_DIR/.git" ] || git clone --depth 1 https://github.com/0xShug0/audio.cpp "$AUDIOCPP_DIR"
-    echo "==> 配置 audio.cpp (Metal)"
+    echo "==> 配置 audio.cpp (Metal, macOS ${MACOSX_DEPLOYMENT_TARGET:-15.0}+)"
     "$CMAKE_BIN" -S "$AUDIOCPP_DIR" -B "$AUDIOCPP_DIR/build" \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}" \
         -DENGINE_ENABLE_OPENMP=OFF
     echo "==> 编译 audiocpp_server"
     "$CMAKE_BIN" --build "$AUDIOCPP_DIR/build" --target audiocpp_server --parallel "$(sysctl -n hw.ncpu 2>/dev/null || nproc)"

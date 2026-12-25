@@ -141,7 +141,7 @@ Every block ships with practical one-click actions tailored for research, writin
 | **Minimum** | Apple Silicon (M1 / M2 / M3 / M4, **`arm64`**) · **16 GB Unified Memory** · **macOS 15+** | Falls back automatically to frosted glass (`NSVisualEffectView`) on macOS 15; Intel Macs are not supported |
 | **Power Users** | **24 GB–36 GB+ Unified Memory** · fast external SSD | More headroom for concurrent services or mounting larger external engines like Watershed |
 
-> **Disk space**: The app bundle is ~1.5 GB unpacked (~687 MB DMG). Optional models download on demand with resumable transfers, automatic weight sharing, and one-click removal.
+> **Disk space**: The app bundle is ~1.5 GB unpacked (~675 MB DMG). Optional models download on demand with resumable transfers, automatic weight sharing, and one-click removal.
 
 | Module | Default Model | Approx. Size | Notes |
 | :--- | :--- | ---: | :--- |
@@ -165,6 +165,7 @@ Grab the latest `SimpleUI-v*-arm64.dmg` from [Releases](https://github.com/szxtj
 > ```bash
 > xattr -cr /Applications/SimpleUI.app
 > ```
+> After upgrading over an older build, because the DMG is ad-hoc signed, you may need to remove and re-add SimpleUI in **System Settings → Privacy & Security** (Microphone, Accessibility, Input Monitoring, Screen & System Audio Recording) if permissions stop working.
 
 ### Option 2: Run or Build from Source
 

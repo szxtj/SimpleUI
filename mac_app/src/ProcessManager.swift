@@ -8,6 +8,7 @@ class ProcessManager {
     private var process: Process?
     private var port: Int { ProcessManager.serverPort }
     private(set) var isRunning = false
+    private(set) var lastLaunchError: String?
     private var didSweepOnShutdown = false
 
     /// 退出清理的总预算；超时后不再等待（会尝试硬杀自己拉起的代理与所有受管子进程）
@@ -95,17 +96,54 @@ class ProcessManager {
         }
     }
 
+    private func processCommandLine(pid: pid_t) -> String {
+        let task = Process()
+        let pipe = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/bin/ps")
+        task.arguments = ["-p", "\(pid)", "-o", "command="]
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+        do {
+            try task.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        } catch {
+            return ""
+        }
+    }
+
+    private func expectedCommandToken(for pidFile: String) -> String {
+        if pidFile.contains("turbo_fieldfare") { return "TurboFieldfare|turbo" }
+        if pidFile.contains("watershed") { return "watershed" }
+        if pidFile.contains("maple_mlx") { return "mlx_lm|maple" }
+        if pidFile.contains("qwen_qa") { return "mlx_vlm|qwen" }
+        if pidFile.contains("kiwix") { return "kiwix-serve" }
+        if pidFile.contains("audiocpp") { return "audiocpp_server|qwen3_asr_server" }
+        if pidFile.contains("translate") { return "llama-server" }
+        if pidFile.contains("subtitle_ml") { return "subtitle_ml_helper" }
+        if pidFile.contains("tts") { return "tts_server" }
+        if pidFile.contains("ocr") { return "ocr_server" }
+        if pidFile.contains("embed_worker") { return "embed_worker" }
+        return "SimpleUI"
+    }
+
     /// 精确清理所有受管 PID 文件对应的残留进程及孤儿模型服务
     /// （含字幕 ASR、字幕翻译 1249 与快速翻译 1248）
     private func forceSweepResidualProcesses() {
-        // 1. 按 PID 文件优雅 SIGTERM -> 强制 SIGKILL
+        // 1. 按 PID 文件优雅 SIGTERM -> 强制 SIGKILL（先校验命令行，防止 PID 复用误杀无关进程）
         var killedPids: [pid_t] = []
         for pidFile in managedPidFiles {
             if let raw = try? String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
                let pidVal = Int32(raw), pidVal > 1 {
                 if kill(pidVal, 0) == 0 {
-                    kill(pidVal, SIGTERM)
-                    killedPids.append(pidVal)
+                    let cmd = processCommandLine(pid: pidVal)
+                    let token = expectedCommandToken(for: pidFile)
+                    if !cmd.isEmpty,
+                       cmd.range(of: token, options: [.regularExpression, .caseInsensitive]) != nil {
+                        kill(pidVal, SIGTERM)
+                        killedPids.append(pidVal)
+                    }
                 }
             }
             try? FileManager.default.removeItem(atPath: pidFile)
@@ -118,27 +156,44 @@ class ProcessManager {
             }
         }
 
-        // 2. 精确清扫可能未写入 PID 文件的同名孤儿进程（及占用 31235 / 1249 端口的旧实例）
+        // 2. 精确清扫可能未写入 PID 文件、但确定归属 SimpleUI 的同名孤儿进程
+        //    避免无差别 pkill/lsof 误杀用户自行运行的 mlx_lm / kiwix / watershed / 其它 proxy.js
         let cleanupScript = """
-        pkill -x "subtitle_stream_asr" 2>/dev/null || true
-        pkill -f "llama-server.*--port 1249" 2>/dev/null || true
-        pkill -f "llama-server.*--port 1248" 2>/dev/null || true
-        pkill -x "subtitle_ml_helper" 2>/dev/null || true
-        pkill -x "audiocpp_server" 2>/dev/null || true
-        pkill -f "qwen3_asr_server.py" 2>/dev/null || true
-        pkill -f "tts_server.py" 2>/dev/null || true
-        pkill -f "ocr_server.py" 2>/dev/null || true
-        pkill -x "TurboFieldfareServer" 2>/dev/null || true
-        pkill -x "watershed-next-cli" 2>/dev/null || true
+        kill_if_owned() {
+          local pattern="$1"
+          local owner="$2"
+          local mode="${3:--f}"
+          local pid cmd
+          while IFS= read -r pid; do
+            [ -n "$pid" ] || continue
+            cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+            if printf '%s' "$cmd" | grep -qE "$owner"; then
+              kill -TERM "$pid" 2>/dev/null || true
+            fi
+          done < <(pgrep "$mode" "$pattern" 2>/dev/null || true)
+        }
+        kill_if_owned "subtitle_stream_asr" "SimpleUI" "-x"
+        kill_if_owned "llama-server.*--port 1249" "SimpleUI" "-f"
+        kill_if_owned "llama-server.*--port 1248" "SimpleUI" "-f"
+        kill_if_owned "subtitle_ml_helper" "SimpleUI" "-x"
+        kill_if_owned "audiocpp_server" "SimpleUI" "-x"
+        kill_if_owned "qwen3_asr_server.py" "SimpleUI" "-f"
+        kill_if_owned "tts_server.py" "SimpleUI" "-f"
+        kill_if_owned "ocr_server.py" "SimpleUI" "-f"
         # Maple uses -m mlx_lm.server, Qwen 3.5 9B uses -m mlx_vlm.server (and legacy mlx_lm server)
-        pkill -f "mlx_(lm|vlm)[. ]server" 2>/dev/null || true
-        pkill -f "embed_worker.js" 2>/dev/null || true
-        pkill -x "kiwix-serve" 2>/dev/null || true
-        pkill -f "server/proxy.js" 2>/dev/null || true
-        lsof -ti:\(port) | xargs kill -9 2>/dev/null || true
+        kill_if_owned "mlx_(lm|vlm)[. ]server" "SimpleUI|qwen35-9b-mlx|maple-preview-2bit-mlx" "-f"
+        kill_if_owned "embed_worker.js" "SimpleUI" "-f"
+        kill_if_owned "kiwix-serve" "SimpleUI" "-x"
+        kill_if_owned "server/proxy.js" "SimpleUI" "-f"
+        for pid in $(lsof -ti:\(port) 2>/dev/null || true); do
+          cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+          if printf '%s' "$cmd" | grep -qE "SimpleUI.*proxy\\.js"; then
+            kill -9 "$pid" 2>/dev/null || true
+          fi
+        done
         """
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.executableURL = URL(fileURLWithPath: "/bin/bash")
         task.arguments = ["-c", cleanupScript]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
@@ -236,8 +291,10 @@ class ProcessManager {
             }
             scriptPath = "\(projectDir)/server/proxy.js"
         }
+        lastLaunchError = nil
         guard FileManager.default.fileExists(atPath: scriptPath) else {
-            print("Cannot find proxy script at: \(scriptPath)")
+            lastLaunchError = "Cannot find proxy script at \(scriptPath)."
+            print(lastLaunchError!)
             completion(false)
             return
         }
@@ -245,7 +302,8 @@ class ProcessManager {
         // Find node executable
         let nodePath = findNodeExecutable()
         guard let node = nodePath else {
-            print("Node.js executable not found in PATH")
+            lastLaunchError = "Node.js runtime not found inside app bundle or PATH."
+            print(lastLaunchError!)
             completion(false)
             return
         }
@@ -275,12 +333,16 @@ class ProcessManager {
                         completion(true)
                     } else if attempts > 20 {
                         timer.invalidate()
+                        if self.lastLaunchError == nil {
+                            self.lastLaunchError = "Local proxy did not respond on http://127.0.0.1:\(self.port) within 6 seconds."
+                        }
                         completion(false)
                     }
                 }
             }
         } catch {
-            print("Failed to start proxy process: \(error)")
+            lastLaunchError = "Failed to spawn proxy process: \(error.localizedDescription)"
+            print(lastLaunchError!)
             completion(false)
         }
     }

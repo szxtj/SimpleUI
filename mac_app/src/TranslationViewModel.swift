@@ -18,7 +18,7 @@ public final class TranslationViewModel: ObservableObject {
     @Published public var isSpeakingInput = false
     @Published public var isSpeakingOutput = false
     @Published public var isZh: Bool = AppLocale.isZh
-    @Published public var baseLang: String = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? "zh"
+    @Published public var baseLang: String = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? (AppLocale.isZh ? "zh" : "en")
 
     private let service: TranslationServiceProtocol
     private let speechManager = TranslationSpeechManager()
@@ -198,7 +198,7 @@ public final class TranslationViewModel: ObservableObject {
 
     public func refreshLocaleAndSettings() {
         isZh = AppLocale.isZh
-        baseLang = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? "zh"
+        baseLang = UserDefaults.standard.string(forKey: "simpleui_translator_base_lang") ?? (AppLocale.isZh ? "zh" : "en")
     }
 
     private static func message(for error: Error) -> String {
