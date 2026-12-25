@@ -7,13 +7,17 @@ Thank you for your interest in SimpleUI! Bug fixes, documentation improvements, 
 ## Development Setup / 开发环境
 
 - **Node.js** ≥ 22.6 (24 recommended, matching CI)
-- **macOS 15+** with Xcode Command Line Tools (for native Swift app builds; macOS 26 SDK required for `NSGlassEffectView`)
+- **macOS 15+** with Xcode Command Line Tools (macOS 15 SDK compiles with `NSVisualEffectView` fallback; macOS 26+ SDK enables `Liquid Glass`)
 
 ```bash
 npm install
-./start.sh dev          # Frontend + backend proxy dev mode / 前后端开发模式
-./build_mac_app.sh      # Build SimpleUI.app / 构建原生应用
+./start.sh dev                              # Frontend + backend proxy dev mode / 前后端开发模式
+./scripts/fetch_runtimes.sh                 # Download prebuilt Python/MLX runtimes once / 拉取预构建运行时
+./build_mac_app.sh --verify                 # Build & verify SimpleUI.app / 构建并校验原生应用
+./build_mac_app.sh --fetch-runtimes install # Fetch runtimes if missing, build & install / 拉取、构建并安装
 ```
+
+> Local signing tip: builds default to ad-hoc signing (`-`). To keep macOS TCC permissions across local rebuilds, put `CODESIGN_IDENTITY="Apple Development: ..."` in a gitignored `.env.local` file at the repo root.
 
 ## Checks Before PR / 提交前自检
 

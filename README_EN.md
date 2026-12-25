@@ -141,7 +141,7 @@ Every block ships with practical one-click actions tailored for research, writin
 | **Minimum** | Apple Silicon (M1 / M2 / M3 / M4, **`arm64`**) · **16 GB Unified Memory** · **macOS 15+** | Falls back automatically to frosted glass (`NSVisualEffectView`) on macOS 15; Intel Macs are not supported |
 | **Power Users** | **24 GB–36 GB+ Unified Memory** · fast external SSD | More headroom for concurrent services or mounting larger external engines like Watershed |
 
-> **Disk space**: The app bundle is ~1.5 GB unpacked (~675 MB DMG). Optional models download on demand with resumable transfers, automatic weight sharing, and one-click removal.
+> **Disk space**: The app bundle is ~1.5 GB unpacked (~634 MB DMG). Optional models download on demand with resumable transfers, automatic weight sharing, and one-click removal.
 
 | Module | Default Model | Approx. Size | Notes |
 | :--- | :--- | ---: | :--- |
@@ -169,12 +169,13 @@ Grab the latest `SimpleUI-v*-arm64.dmg` from [Releases](https://github.com/szxtj
 
 ### Option 2: Run or Build from Source
 
-Requires Node.js ≥ 22.6 (24 recommended) and macOS 15+ (plus Xcode Command Line Tools with macOS 26 SDK for native app builds with Liquid Glass).
+Requires Node.js ≥ 22.6 (24 recommended) and macOS 15+ (plus Xcode Command Line Tools; macOS 26+ SDK enables Liquid Glass automatically, while macOS 15 SDK compiles cleanly with frosted glass fallback).
 
 ```bash
-./start.sh                 # One-command web preview
-./start.sh dev             # Frontend dev server
-./build_mac_app.sh install # Build and install to /Applications/SimpleUI.app
+./start.sh                                  # One-command web preview
+./start.sh dev                              # Frontend dev server (with backend proxy)
+./scripts/fetch_runtimes.sh                 # Download prebuilt Python/MLX runtimes before first native build
+./build_mac_app.sh install                  # Build and install to /Applications/SimpleUI.app
 ```
 
 <details>

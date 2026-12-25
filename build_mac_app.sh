@@ -1,22 +1,95 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_ROOT"
+
+DO_INSTALL=0
+FETCH_RUNTIMES=0
+VERIFY_BUNDLE=0
+IS_CI=0
+
+usage() {
+  cat <<EOF
+Usage: $0 [install] [--install] [--fetch-runtimes] [--verify] [--skip-metal-check] [--ci]
+
+Modes & options:
+  install, --install   Copy built SimpleUI.app to /Applications/SimpleUI.app
+  --fetch-runtimes     Download missing bin/tts_runtime & bin/maple_runtime via scripts/fetch_runtimes.sh
+  --verify             Run scripts/verify_bundle.py after signing (version, lproj, codesign, minos <= 15.0)
+  --skip-metal-check   Skip llama-server --list-devices Metal check (for headless VMs / CI)
+  --ci                 CI preset (--skip-metal-check --verify, ignores .env.local)
+  -h, --help           Show this help message
+
+Environment (also read from gitignored .env.local in non-CI builds):
+  CODESIGN_IDENTITY    Signing identity (default: ad-hoc "-"; set your Apple Development cert in .env.local
+                       to preserve macOS TCC permissions across local installs)
+  NODE_BIN_OVERRIDE    Explicit path to a standalone arm64 node binary to bundle
+  RUNTIMES_TAG         Release tag for --fetch-runtimes (default: runtimes-v2)
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    install|--install) DO_INSTALL=1 ;;
+    --fetch-runtimes) FETCH_RUNTIMES=1 ;;
+    --verify) VERIFY_BUNDLE=1 ;;
+    --skip-metal-check) CI_SKIP_METAL_CHECK=1 ;;
+    --ci)
+      IS_CI=1
+      CI_SKIP_METAL_CHECK=1
+      VERIFY_BUNDLE=1
+      ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "error: unknown option: $1" >&2; usage >&2; exit 1 ;;
+  esac
+  shift
+done
+
+# Load whitelisted local overrides from gitignored .env.local (non-CI only; never overrides caller env).
+load_env_local() {
+  [ "$IS_CI" -eq 1 ] && return 0
+  [ -f "$PROJECT_ROOT/.env.local" ] || return 0
+  local line key val
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    [ -z "$line" ] && continue
+    case "$line" in \#*) continue ;; esac
+    case "$line" in *=*) ;; *) continue ;; esac
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key%"${key##*[![:space:]]}"}"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    case "$val" in
+      \"*\") val="${val#\"}"; val="${val%\"}" ;;
+      \'*\') val="${val#\'}"; val="${val%\'}" ;;
+    esac
+    case "$key" in
+      CODESIGN_IDENTITY)  [ -z "${CODESIGN_IDENTITY:-}" ]  && export CODESIGN_IDENTITY="$val" ;;
+      NODE_BIN_OVERRIDE)  [ -z "${NODE_BIN_OVERRIDE:-}" ]  && export NODE_BIN_OVERRIDE="$val" ;;
+      RUNTIMES_TAG)       [ -z "${RUNTIMES_TAG:-}" ]       && export RUNTIMES_TAG="$val" ;;
+      RUNTIMES_REPO)      [ -z "${RUNTIMES_REPO:-}" ]      && export RUNTIMES_REPO="$val" ;;
+    esac
+  done < "$PROJECT_ROOT/.env.local"
+}
+load_env_local
+
 # Preserve caller's node (e.g. actions/setup-node / nvm / fnm) before prepending Homebrew.
 CALLER_NODE_BIN="${NODE_BIN_OVERRIDE:-$(command -v node 2>/dev/null || true)}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 unset NODE_OPTIONS
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$PROJECT_ROOT"
+STALE_PREFIX="${TMPDIR:-/tmp}/simpleui_stale_${USER:-user}"
 
-# Fall back to moving into /tmp when rm -rf is blocked by a restricted environment.
+# Fall back to moving into a user/PID-scoped temp dir when rm -rf is blocked by a restricted environment.
 safe_remove() {
   local target="$1"
   [ ! -e "$target" ] && return 0
   if rm -rf "$target" 2>/dev/null; then
     return 0
   fi
-  local dest="/tmp/simpleui_stale_$(date +%s)/$(basename "$target")"
+  local dest="${STALE_PREFIX}_$$/$(basename "$target")"
   mkdir -p "$(dirname "$dest")"
   if mv -f "$target" "$dest" 2>/dev/null; then
     echo "  warn: moved $target -> $dest" >&2
@@ -35,7 +108,7 @@ copy_item() {
   cp -R "$src" "$dst"
 }
 
-rm -rf /tmp/simpleui_stale_* 2>/dev/null || true
+rm -rf "${STALE_PREFIX}_"* 2>/dev/null || true
 
 APP_NAME="SimpleUI"
 BUNDLE_NAME="${APP_NAME}.app"
@@ -57,8 +130,18 @@ safe_remove "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 echo "[3/4] Compile native app and bundle runtimes"
+SWIFT_SDK_FLAGS=()
+SDK_PATH="$(xcrun --show-sdk-path 2>/dev/null || true)"
+if [ -n "$SDK_PATH" ] && [ -f "$SDK_PATH/System/Library/Frameworks/AppKit.framework/Headers/NSGlassEffectView.h" ]; then
+    SWIFT_SDK_FLAGS+=(-D HAS_MACOS26_SDK)
+    echo "  - macOS SDK: $(xcrun --show-sdk-version 2>/dev/null || echo '26+') (Liquid Glass enabled)"
+else
+    echo "  - macOS SDK: $(xcrun --show-sdk-version 2>/dev/null || echo '15') (Liquid Glass disabled; using NSVisualEffectView)"
+fi
+
 swiftc -O \
     -target arm64-apple-macos15.0 \
+    ${SWIFT_SDK_FLAGS[@]+"${SWIFT_SDK_FLAGS[@]}"} \
     -framework Cocoa \
     -framework WebKit \
     -framework Carbon \
@@ -202,7 +285,7 @@ ensure_audiocpp_runtime() {
 }
 ensure_audiocpp_runtime
 
-# Bundle a relocatable Node runtime (cached in /tmp).
+# Bundle a relocatable Node runtime (fingerprinted cache under build/ so switching Node versions never serves stale binaries).
 ensure_node_runtime() {
   local NODE_BIN
   NODE_BIN="${CALLER_NODE_BIN:-$(command -v node 2>/dev/null || true)}"
@@ -217,9 +300,21 @@ ensure_node_runtime() {
     return 0
   fi
 
-  local NODE_CACHE_DIR="/tmp/simpleui_node_runtime_cache"
-  if [ ! -x "$NODE_CACHE_DIR/bin/node" ] || ! "$NODE_CACHE_DIR/bin/node" --version >/dev/null 2>&1; then
-    echo "  - preparing relocatable node runtime"
+  local NODE_VER NODE_FP NODE_CACHE_DIR
+  NODE_VER="$("$NODE_REAL" --version 2>/dev/null || echo 'unknown')"
+  NODE_FP="$(python3 - "$NODE_REAL" "$NODE_VER" <<'PYEOF'
+import os, sys
+p, ver = sys.argv[1], sys.argv[2]
+st = os.stat(p)
+print(f"{p}|{ver}|{st.st_size}|{int(st.st_mtime)}")
+PYEOF
+)"
+  NODE_CACHE_DIR="$BUILD_DIR/.node_runtime_cache"
+  local CACHED_FP=""
+  [ -f "$NODE_CACHE_DIR/.fingerprint" ] && CACHED_FP="$(cat "$NODE_CACHE_DIR/.fingerprint" 2>/dev/null || true)"
+
+  if [ "$CACHED_FP" != "$NODE_FP" ] || [ ! -x "$NODE_CACHE_DIR/bin/node" ] || ! "$NODE_CACHE_DIR/bin/node" --version >/dev/null 2>&1; then
+    echo "  - preparing relocatable node runtime ($NODE_VER from $NODE_REAL)"
     safe_remove "$NODE_CACHE_DIR"
     mkdir -p "$NODE_CACHE_DIR/bin" "$NODE_CACHE_DIR/lib"
 
@@ -302,13 +397,42 @@ for f in os.listdir(dest_lib_dir):
         subprocess.run(["codesign", "--force", "--sign", "-", fp], check=False, stderr=subprocess.DEVNULL)
 subprocess.run(["codesign", "--force", "--sign", "-", dest_bin], check=False, stderr=subprocess.DEVNULL)
 PYEOF
+    printf '%s\n' "$NODE_FP" > "$NODE_CACHE_DIR/.fingerprint"
   fi
 
   if [ -d "$NODE_CACHE_DIR" ] && "$NODE_CACHE_DIR/bin/node" --version >/dev/null 2>&1; then
     mkdir -p "$RESOURCES_DIR/node"
-    copy_item "$NODE_CACHE_DIR/." "$RESOURCES_DIR/node/"
+    copy_item "$NODE_CACHE_DIR/bin" "$RESOURCES_DIR/node/bin"
+    if [ -d "$NODE_CACHE_DIR/lib" ] && [ -n "$(ls -A "$NODE_CACHE_DIR/lib" 2>/dev/null)" ]; then
+      copy_item "$NODE_CACHE_DIR/lib" "$RESOURCES_DIR/node/lib"
+    fi
     chmod +x "$RESOURCES_DIR/node/bin/node"
     echo "  - node: $("$RESOURCES_DIR/node/bin/node" --version 2>/dev/null || echo '?') ($(du -sh "$RESOURCES_DIR/node" | cut -f1 | xargs))"
+    # Warn if bundled node or its dylibs target newer than macOS 15.0 (common with macOS 26 Homebrew bottles).
+    python3 - "$RESOURCES_DIR/node" <<'PYEOF'
+import os, subprocess, sys
+root = sys.argv[1]
+high = []
+for dp, _, fns in os.walk(root):
+    for fn in fns:
+        fp = os.path.join(dp, fn)
+        if os.path.islink(fp): continue
+        if not (fn.endswith(".dylib") or os.access(fp, os.X_OK)): continue
+        try:
+            out = subprocess.check_output(["otool", "-l", fp], text=True, stderr=subprocess.DEVNULL)
+        except Exception:
+            continue
+        for line in out.splitlines():
+            if "minos " in line:
+                mv = line.split("minos ", 1)[1].strip()
+                parts = tuple(int(x) for x in mv.split(".")[:2])
+                if parts > (15, 0):
+                    high.append((mv, os.path.relpath(fp, root)))
+                break
+if high:
+    print(f"  warn: bundled node contains {len(high)} binary/dylib with minos > 15.0 (e.g. {high[0][1]} minos={high[0][0]}); "
+          "for macOS 15 compatibility, set NODE_BIN_OVERRIDE to a standalone nodejs.org arm64 binary.", file=sys.stderr)
+PYEOF
   else
     echo "  warn: bundled node failed verification, skipping" >&2
     safe_remove "$RESOURCES_DIR/node"
@@ -319,6 +443,10 @@ ensure_node_runtime
 copy_item dist "$RESOURCES_DIR/dist"
 copy_item server "$RESOURCES_DIR/server"
 copy_item package.json "$RESOURCES_DIR/package.json"
+
+if [ "$FETCH_RUNTIMES" -eq 1 ]; then
+    ./scripts/fetch_runtimes.sh
+fi
 
 # Shared Python 3.12 + MLX runtime for TTS and OCR.
 if [ -d "bin/tts_runtime/python" ]; then
@@ -333,7 +461,7 @@ if [ -d "bin/tts_runtime/python" ]; then
     ln -sfn "../tts/python" "$RESOURCES_DIR/server/ocr/python"
     echo "  - python (tts/ocr): $(du -sh "$RESOURCES_DIR/server/tts/python" | cut -f1 | xargs)"
 else
-    echo "  warn: bin/tts_runtime/python missing, TTS/OCR will fall back to system Python" >&2
+    echo "  warn: bin/tts_runtime/python missing; run ./scripts/fetch_runtimes.sh (or pass --fetch-runtimes)" >&2
 fi
 
 # Bundled Maple MLX runtime built by scripts/build_maple_runtime.sh.
@@ -341,7 +469,7 @@ if [ -d "bin/maple_runtime" ] && [ -x "bin/maple_runtime/bin/python3" ]; then
     copy_item "bin/maple_runtime" "$RESOURCES_DIR/server/maple-mlx"
     echo "  - maple-mlx: $(du -sh "$RESOURCES_DIR/server/maple-mlx" | cut -f1 | xargs)"
 else
-    echo "  warn: bin/maple_runtime missing, Maple will require uv setup at runtime" >&2
+    echo "  warn: bin/maple_runtime missing; run ./scripts/fetch_runtimes.sh (or pass --fetch-runtimes)" >&2
 fi
 
 SERVER_DEPS=$(node -e '
@@ -451,18 +579,14 @@ fi
 safe_remove "$RESOURCES_DIR/node_modules/@img/sharp-wasm32"
 
 echo "[4/4] Sign app bundle"
-SIGNING_IDENTITY=""
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then
     SIGNING_IDENTITY="$CODESIGN_IDENTITY"
-    echo "  - identity: $SIGNING_IDENTITY (CODESIGN_IDENTITY)"
+    echo "  - identity: $SIGNING_IDENTITY"
 else
-    FREE_DEV_CERT=$(security find-identity -p codesigning -v 2>/dev/null | grep "Apple Development" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
-    if [ -n "$FREE_DEV_CERT" ]; then
-        SIGNING_IDENTITY="$FREE_DEV_CERT"
-        echo "  - identity: $SIGNING_IDENTITY"
-    else
-        SIGNING_IDENTITY="-"
-        echo "  - identity: ad-hoc (-)"
+    SIGNING_IDENTITY="-"
+    echo "  - identity: ad-hoc (-)"
+    if [ "$IS_CI" -eq 0 ] && security find-identity -p codesigning -v 2>/dev/null | grep -q "Apple Development"; then
+        echo "  - tip: set CODESIGN_IDENTITY in .env.local to keep macOS permissions across local installs"
     fi
 fi
 
@@ -470,7 +594,12 @@ codesign --force --deep --sign "$SIGNING_IDENTITY" "$APP_DIR"
 touch "$APP_DIR"
 echo "Built: $APP_DIR"
 
-if [ "${1:-}" = "install" ]; then
+if [ "$VERIFY_BUNDLE" -eq 1 ]; then
+    echo "[Verify] Running bundle verification"
+    PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_bundle.py --app "$APP_DIR"
+fi
+
+if [ "$DO_INSTALL" -eq 1 ]; then
     safe_remove "/Applications/$BUNDLE_NAME"
     copy_item "$APP_DIR" "/Applications/$BUNDLE_NAME"
     echo "Installed: /Applications/$BUNDLE_NAME"

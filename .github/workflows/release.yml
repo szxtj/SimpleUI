@@ -81,22 +81,8 @@ jobs:
         if: steps.meta.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TMP_RT="$(mktemp -d)"
-          trap 'rm -rf "$TMP_RT"' EXIT
-          gh release download "$RUNTIMES_TAG" \
-            -p "tts_runtime.tar.gz" \
-            -p "maple_runtime.tar.gz" \
-            -D "$TMP_RT"
-          rm -rf bin/tts_runtime bin/maple_runtime
-          mkdir -p bin
-          tar -xzf "$TMP_RT/tts_runtime.tar.gz" -C bin
-          tar -xzf "$TMP_RT/maple_runtime.tar.gz" -C bin
-          test -x bin/tts_runtime/python/bin/python3
-          test -x bin/maple_runtime/bin/python3
-          echo "Runtimes extracted:"
-          du -sh bin/tts_runtime bin/maple_runtime
+          RUNTIMES_TAG: ${{ env.RUNTIMES_TAG }}
+        run: ./scripts/fetch_runtimes.sh --force
 
       - name: Import Apple signing certificate (optional)
         if: steps.meta.outputs.skip == 'false'
@@ -134,64 +120,11 @@ jobs:
 
       - name: Build SimpleUI.app
         if: steps.meta.outputs.skip == 'false'
-        env:
-          CI_SKIP_METAL_CHECK: "1"
-        run: |
-          rm -rf /tmp/simpleui_node_runtime_cache
-          NODE_BIN_OVERRIDE="$(command -v node)" ./build_mac_app.sh
+        run: NODE_BIN_OVERRIDE="$(command -v node)" ./build_mac_app.sh --skip-metal-check
 
-      - name: Verify bundle version, localizations & signature
+      - name: Verify bundle version, localizations, signature & minos
         if: steps.meta.outputs.skip == 'false'
-        run: |
-          SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/SimpleUI.app/Contents/Info.plist)"
-          BUILD_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/SimpleUI.app/Contents/Info.plist)"
-          echo "App bundle version: ${SHORT_VER} (build ${BUILD_VER})"
-          test "$SHORT_VER" = "${{ steps.meta.outputs.version }}"
-          test "$BUILD_VER" = "${{ steps.meta.outputs.build }}"
-          plutil -lint \
-            build/SimpleUI.app/Contents/Resources/en.lproj/InfoPlist.strings \
-            build/SimpleUI.app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings
-          codesign --verify --deep --strict build/SimpleUI.app
-          python3 - <<'PY'
-          import os, subprocess, sys
-          ALLOW_OPTIONAL_26 = ("mlx_lm_maple/_maple_native.cpython-312-darwin.so",)
-          bad = []
-          roots = [
-              "build/SimpleUI.app/Contents/MacOS",
-              "build/SimpleUI.app/Contents/Resources/bin",
-              "build/SimpleUI.app/Contents/Resources/node",
-              "build/SimpleUI.app/Contents/Resources/llama",
-              "build/SimpleUI.app/Contents/Resources/asr",
-              "build/SimpleUI.app/Contents/Resources/server/tts/python/lib/python3.12/site-packages/mlx",
-              "build/SimpleUI.app/Contents/Resources/server/maple-mlx/lib/python3.12/site-packages/mlx",
-              "build/SimpleUI.app/Contents/Resources/server/maple-mlx/lib/python3.12/site-packages/mlx_lm_maple",
-          ]
-          for root in roots:
-              if not os.path.isdir(root):
-                  continue
-              for dp, _, fns in os.walk(root):
-                  for fn in fns:
-                      fp = os.path.join(dp, fn)
-                      if os.path.islink(fp):
-                          continue
-                      if not (fn.endswith((".dylib", ".so")) or os.access(fp, os.X_OK)):
-                          continue
-                      try:
-                          out = subprocess.check_output(["otool", "-l", fp], text=True, stderr=subprocess.DEVNULL)
-                      except Exception:
-                          continue
-                      for line in out.splitlines():
-                          if "minos " in line:
-                              mv = line.split("minos ")[1].strip()
-                              parts = tuple(int(x) for x in mv.split(".")[:2])
-                              if parts > (15, 0) and not any(fp.endswith(a) for a in ALLOW_OPTIONAL_26):
-                                  bad.append((mv, fp))
-                              break
-          if bad:
-              print("ERROR: bundled binaries with minos > 15.0 found:", bad, file=sys.stderr)
-              sys.exit(1)
-          print("All required bundled binaries satisfy minos <= 15.0")
-          PY
+        run: PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_bundle.py --app build/SimpleUI.app
 
       - name: Package DMG & compute SHA-256
         if: steps.meta.outputs.skip == 'false'

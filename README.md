@@ -141,7 +141,7 @@ SimpleUI 不是又一个套壳聊天框，而是把**一整套端侧 AI 工具**
 | **最低要求** | Apple Silicon（M1 / M2 / M3 / M4，**`arm64`**）· **16 GB 统一内存** · **macOS 15+** | macOS 15 自动回退经典毛玻璃（`NSVisualEffectView`）；不支持 Intel Mac |
 | **进阶建议** | **24 GB ~ 36 GB+ 统一内存** · 外置高速 SSD | 适合同时常驻多项服务，或挂载 Watershed 等外置大模型 |
 
-> **磁盘空间**：App 本体约 1.5 GB（DMG 约 675 MB）；以下模型权重均按需下载、支持断点续传、自动共享复用与一键卸载。
+> **磁盘空间**：App 本体约 1.5 GB（DMG 约 634 MB）；以下模型权重均按需下载、支持断点续传、自动共享复用与一键卸载。
 
 | 模块 | 默认模型 | 约占空间 | 备注 |
 | :--- | :--- | ---: | :--- |
@@ -169,12 +169,13 @@ SimpleUI 不是又一个套壳聊天框，而是把**一整套端侧 AI 工具**
 
 ### 方式二：从源码运行 / 打包
 
-环境要求：Node.js ≥ 22.6（推荐 24）、macOS 15+（构建原生 App 需 Xcode Command Line Tools，macOS 26 SDK 以支持 Liquid Glass）。
+环境要求：Node.js ≥ 22.6（推荐 24）、macOS 15+（构建原生 App 需 Xcode Command Line Tools；macOS 26+ SDK 自动启用 Liquid Glass，macOS 15 SDK 自动回退经典毛玻璃）。
 
 ```bash
-./start.sh                 # 一键启动 Web 预览
-./start.sh dev             # 前端开发模式
-./build_mac_app.sh install # 构建并安装原生 App 到 /Applications/SimpleUI.app
+./start.sh                                  # 一键启动 Web 预览
+./start.sh dev                              # 前端开发模式（同步启动后端代理）
+./scripts/fetch_runtimes.sh                 # 首次源码打包前拉取预构建 Python/MLX 运行时
+./build_mac_app.sh install                  # 构建并安装原生 App 到 /Applications/SimpleUI.app
 ```
 
 <details>
