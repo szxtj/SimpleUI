@@ -31,7 +31,7 @@ SimpleUI 不是又一个套壳聊天框，而是把**一整套端侧 AI 工具**
   <img src="docs/assets/main-cn.png" alt="SimpleUI 主界面（中文浅色）" width="920" />
 </p>
 <p align="center">
-  <sub>主界面（中文浅色）：内置本地模型或云端 API · 实时速度与上下文环 · 富文本科研输出 · 英文深色版见 <a href="README_EN.md">README_EN.md</a></sub>
+  <sub>主界面（中文浅色）：内置本地模型或云端 API · 实时速度与上下文环 · 富文本科研输出（本图展示外置 Watershed 引擎运行 Qwen4 35B；英文深色版见 <a href="README_EN.md">README_EN.md</a>）</sub>
 </p>
 
 ### 高频原生悬浮工具
@@ -141,7 +141,7 @@ SimpleUI 不是又一个套壳聊天框，而是把**一整套端侧 AI 工具**
 | **最低要求** | Apple Silicon（M1 / M2 / M3 / M4，**`arm64`**）· **16 GB 统一内存** · **macOS 15+** | macOS 15 自动回退经典毛玻璃（`NSVisualEffectView`）；不支持 Intel Mac |
 | **进阶建议** | **24 GB ~ 36 GB+ 统一内存** · 外置高速 SSD | 适合同时常驻多项服务，或挂载 Watershed 等外置大模型 |
 
-> **磁盘空间**：App 本体约 1.5 GB（DMG 约 669 MB）；以下模型权重均按需下载、支持断点续传、自动共享复用与一键卸载。
+> **磁盘空间**：App 本体约 1.5 GB（DMG 约 687 MB）；以下模型权重均按需下载、支持断点续传、自动共享复用与一键卸载。
 
 | 模块 | 默认模型 | 约占空间 | 备注 |
 | :--- | :--- | ---: | :--- |
@@ -216,4 +216,4 @@ SimpleUI 的端侧体验建立在许多优秀的开源项目与模型之上，�
 - 欢迎 PR；提交规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 如果这个项目帮到了你，欢迎点一个 ⭐ **Star**！
 
-本项目基于 [Apache License 2.0](LICENSE) 开源；各端侧模型与外置引擎遵循其上游许可证。
+本项目基于 [Apache License 2.0](LICENSE) 开源；各随包运行时、依赖库与模型权重遵循其各自的上游许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

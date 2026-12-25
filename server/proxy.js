@@ -29,6 +29,26 @@ const MIME_TYPES = {
   '.mjs': 'application/javascript; charset=utf-8',
 };
 
+const ALLOWED_CORS_ORIGINS = new Set([
+  `http://127.0.0.1:${PORT}`,
+  `http://localhost:${PORT}`,
+  'http://127.0.0.1:5173',
+  'http://localhost:5173',
+]);
+
+function getCorsHeaders(req, methods = 'GET, POST, OPTIONS') {
+  const origin = req.headers?.origin;
+  const headers = {
+    'Access-Control-Allow-Methods': methods,
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-target-port',
+    Vary: 'Origin',
+  };
+  if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+  }
+  return headers;
+}
+
 function proxyRequest(req, res, targetUrl) {
   // 推理请求的转发时刻：SSE 首块（携带 id）可能到 prefill 结束才出现，
   // 归属兜底需要知道"我们刚刚发出过推理请求"（见 ttf_log.js prefillStatus）
@@ -90,12 +110,10 @@ function proxyRequest(req, res, targetUrl) {
           }
         });
       }
-      // Add CORS headers for good measure
+      // Add CORS headers restricted to local loopback origins
       res.writeHead(proxyRes.statusCode, {
         ...proxyRes.headers,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-target-port',
+        ...getCorsHeaders(req, 'GET, POST, OPTIONS'),
       });
       proxyRes.pipe(res);
     });
@@ -255,9 +273,7 @@ const server = http.createServer((req, res) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-target-port',
+      ...getCorsHeaders(req, 'GET, POST, PATCH, DELETE, OPTIONS'),
       'Access-Control-Max-Age': '86400',
     });
     res.end();

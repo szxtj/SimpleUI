@@ -68,11 +68,14 @@ jobs:
         if: steps.meta.outputs.skip == 'false'
         run: node scripts/sync_version.mjs --check
 
-      - name: Install dependencies & run backend tests
+      - name: Install dependencies & run test suites
         if: steps.meta.outputs.skip == 'false'
         run: |
           npm ci
+          npm run test
           npm run test:backend
+          npm run test:subtitles
+          npm run test:virtual
 
       - name: Download prebuilt Python/MLX runtimes
         if: steps.meta.outputs.skip == 'false'

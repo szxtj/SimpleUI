@@ -1,0 +1,6 @@
+"NSDesktopFolderUsageDescription" = "SimpleUI 需要读取你选择的文件夹，才能为其中的文件建立本地检索索引。";
+"NSDocumentsFolderUsageDescription" = "SimpleUI 需要读取你选择的文件夹，才能为其中的文件建立本地检索索引。";
+"NSDownloadsFolderUsageDescription" = "SimpleUI 需要读取你选择的文件夹，才能为其中的文件建立本地检索索引。";
+"NSRemovableVolumesUsageDescription" = "SimpleUI 需要读取外置磁盘上的文件夹，才能为其中的文件建立本地检索索引。";
+"NSNetworkVolumesUsageDescription" = "SimpleUI 需要读取网络磁盘上的文件夹，才能为其中的文件建立本地检索索引。";
+"NSMicrophoneUsageDescription" = "SimpleUI 需要使用麦克风，以便长按右侧 Command 键进行语音转文字。";

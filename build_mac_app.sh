@@ -115,6 +115,11 @@ chmod +x "bin/pdftext"
 copy_item "bin/pdftext" "$RESOURCES_DIR/bin/pdftext"
 
 cp mac_app/Resources/Info.plist "$CONTENTS_DIR/Info.plist"
+for lproj in mac_app/Resources/*.lproj; do
+    if [ -d "$lproj" ]; then
+        copy_item "$lproj" "$RESOURCES_DIR/$(basename "$lproj")"
+    fi
+done
 for res in AppIcon.icns StatusBarIcon.png StatusBarIcon.svg; do
     if [ -f "mac_app/Resources/$res" ]; then
         cp "mac_app/Resources/$res" "$RESOURCES_DIR/$res"

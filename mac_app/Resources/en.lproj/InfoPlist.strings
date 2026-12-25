@@ -1,0 +1,6 @@
+"NSDesktopFolderUsageDescription" = "SimpleUI needs access to your selected folders to build a local search index.";
+"NSDocumentsFolderUsageDescription" = "SimpleUI needs access to your selected folders to build a local search index.";
+"NSDownloadsFolderUsageDescription" = "SimpleUI needs access to your selected folders to build a local search index.";
+"NSRemovableVolumesUsageDescription" = "SimpleUI needs access to folders on external volumes to build a local search index.";
+"NSNetworkVolumesUsageDescription" = "SimpleUI needs access to folders on network volumes to build a local search index.";
+"NSMicrophoneUsageDescription" = "SimpleUI needs access to your microphone for hold-right-Command voice dictation.";

@@ -31,7 +31,7 @@ SimpleUI isn't just another chat wrapper — it brings a **complete suite of on-
   <img src="docs/assets/main-en.png" alt="SimpleUI main window (English dark theme)" width="920" />
 </p>
 <p align="center">
-  <sub>Main window (English dark): local or cloud models · live throughput &amp; context ring · scientific Markdown (Chinese light theme in <a href="README.md">README.md</a>)</sub>
+  <sub>Main window (English dark): local or cloud models · live throughput &amp; context ring · scientific Markdown (shown with external Watershed engine running Qwen4 35B; Chinese light theme in <a href="README.md">README.md</a>)</sub>
 </p>
 
 ### Everyday Native Floating Tools
@@ -141,7 +141,7 @@ Every block ships with practical one-click actions tailored for research, writin
 | **Minimum** | Apple Silicon (M1 / M2 / M3 / M4, **`arm64`**) · **16 GB Unified Memory** · **macOS 15+** | Falls back automatically to frosted glass (`NSVisualEffectView`) on macOS 15; Intel Macs are not supported |
 | **Power Users** | **24 GB–36 GB+ Unified Memory** · fast external SSD | More headroom for concurrent services or mounting larger external engines like Watershed |
 
-> **Disk space**: The app bundle is ~1.5 GB unpacked (~669 MB DMG). Optional models download on demand with resumable transfers, automatic weight sharing, and one-click removal.
+> **Disk space**: The app bundle is ~1.5 GB unpacked (~687 MB DMG). Optional models download on demand with resumable transfers, automatic weight sharing, and one-click removal.
 
 | Module | Default Model | Approx. Size | Notes |
 | :--- | :--- | ---: | :--- |
@@ -216,4 +216,4 @@ SimpleUI stands on the shoulders of many great open-source projects and model te
 - Pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 - If SimpleUI helps your workflow, please consider giving it a ⭐ **Star**!
 
-Released under the [Apache License 2.0](LICENSE). On-device models and external engines remain governed by their respective upstream licenses.
+Released under the [Apache License 2.0](LICENSE). Bundled runtimes, third-party packages, and model weights remain governed by their respective upstream licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
