@@ -165,7 +165,7 @@ Grab the latest `SimpleUI-v*-arm64.dmg` from [Releases](https://github.com/szxtj
 > ```bash
 > xattr -cr /Applications/SimpleUI.app
 > ```
-> After upgrading over an older build, because the DMG is ad-hoc signed, you may need to remove and re-add SimpleUI in **System Settings → Privacy & Security** (Microphone, Accessibility, Input Monitoring, Screen & System Audio Recording) if permissions stop working.
+> Official Release builds are signed with a fixed project certificate so upgrades normally preserve macOS permissions; if any permission stops working after an update, remove and re-add SimpleUI in **System Settings → Privacy & Security**.
 
 ### Option 2: Run or Build from Source
 

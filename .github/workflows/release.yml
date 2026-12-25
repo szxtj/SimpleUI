@@ -109,12 +109,18 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN_PATH"
           security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
 
-          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/"/{print $2; exit}')"
+          # Prefer Apple-trusted identities (-v); fall back to matching self-signed code-signing identities.
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk '/^[[:space:]]*[0-9]+\)/{print $2; exit}')"
+          if [ -z "$IDENTITY" ]; then
+            IDENTITY="$(security find-identity -p codesigning "$KEYCHAIN_PATH" | awk '/^[[:space:]]*[0-9]+\)/{print $2; exit}')"
+          fi
           if [ -z "$IDENTITY" ]; then
             echo "error: failed to locate signing identity in imported certificate" >&2
+            security find-identity -p codesigning "$KEYCHAIN_PATH" >&2 || true
             exit 1
           fi
-          echo "Imported signing identity: $IDENTITY"
+          IDENTITY_LABEL="$(security find-identity -p codesigning "$KEYCHAIN_PATH" | awk -v id="$IDENTITY" '$2 == id { print; exit }')"
+          echo "Imported signing identity: ${IDENTITY_LABEL:-$IDENTITY}"
           echo "CODESIGN_IDENTITY=${IDENTITY}" >> "$GITHUB_ENV"
           echo "SIGNING_KEYCHAIN=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
 

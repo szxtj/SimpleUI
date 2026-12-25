@@ -133,7 +133,13 @@ def main() -> None:
 
     if not args.skip_signature:
         run_checked(["codesign", "--verify", "--deep", "--strict", str(app_dir)], "codesign verify")
-        print("  ✓ Code signature verified (--deep --strict)")
+        info = subprocess.run(["codesign", "-dvv", str(app_dir)], text=True, capture_output=True)
+        auth = next((l.strip() for l in info.stderr.splitlines() if l.startswith("Authority=")), "Authority=(ad-hoc)")
+        dr = subprocess.run(["codesign", "-d", "-r", "-", str(app_dir)], text=True, capture_output=True)
+        dr_line = next((l.strip() for l in (dr.stdout + "\n" + dr.stderr).splitlines() if l.startswith("designated =>")), "")
+        print(f"  ✓ Code signature verified (--deep --strict) · {auth}")
+        if dr_line:
+            print(f"    {dr_line}")
 
     if not args.skip_minos:
         max_minos = parse_version_tuple(args.max_minos)

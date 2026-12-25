@@ -590,7 +590,11 @@ else
     fi
 fi
 
-codesign --force --deep --sign "$SIGNING_IDENTITY" "$APP_DIR"
+CODESIGN_ARGS=(--force --deep --sign "$SIGNING_IDENTITY")
+if [ -n "${SIGNING_KEYCHAIN:-}" ]; then
+    CODESIGN_ARGS+=(--keychain "$SIGNING_KEYCHAIN")
+fi
+codesign "${CODESIGN_ARGS[@]}" "$APP_DIR"
 touch "$APP_DIR"
 echo "Built: $APP_DIR"
 
