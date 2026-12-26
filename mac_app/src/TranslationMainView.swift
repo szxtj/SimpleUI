@@ -231,8 +231,13 @@ struct TranslationMainView: View {
         .frame(width: 620)
         .background(
             ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(.regularMaterial)
+                GlassSurfaceRepresentable(
+                    cornerRadius: 18,
+                    material: .underWindowBackground,
+                    scrimAlpha: 0.52,
+                    borderAlpha: 0.18,
+                    sheenAlpha: 0.13
+                )
                 TranslationWindowDragView()
             }
         )

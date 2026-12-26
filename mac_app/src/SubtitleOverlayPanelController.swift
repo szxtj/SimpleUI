@@ -23,8 +23,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
     private static let bottomInset: CGFloat = 48
 
     private var webView: WKWebView!
-    private var glassBackgroundView: NSView?
-    private var scrimView: NSView?
+    private var glassSurfaceView: GlassSurfaceView?
     private var webReady = false
     private var navRetryCount = 0
     /// 关窗卸载的核对批次号：每次开/关窗自增，旧的核对链看到编号变了就自行放弃，
@@ -113,62 +112,21 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         panel.contentView?.wantsLayer = true
         panel.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
 
-        // 液态玻璃底 + 原生深色 scrim + 透明 WKWebView 三层分离：
-        // 将深色底 tint、圆角裁切与 0.5px 细描边放在原生层与窗口同步缩放，
-        // 避免 WKWebView 跨进程瓦片晚 1~2 帧提交导致缩放时出现棱角和白块闪烁。
-        let glass = makeGlassBackground(in: panel.contentView, radius: radius)
-        let scrim = makeScrimView(in: panel.contentView, radius: radius)
-        glassBackgroundView = glass
-        scrimView = scrim
+        // 统一跨版本高模糊玻璃表面 + 透明 WKWebView：
+        // 不依赖 macOS 26 专属 NSGlassEffectView，所有 macOS 版本视觉一致；
+        // 深色 scrim、高光与连续圆角描边由原生层同帧缩放，消除缩放棱角与白块闪烁。
+        let glass = GlassSurfaceView(
+            frame: bounds,
+            cornerRadius: radius,
+            material: .underWindowBackground,
+            scrimAlpha: 0.46,
+            borderAlpha: 0.20,
+            sheenAlpha: 0.14
+        )
+        glass.autoresizingMask = [.width, .height]
+        glassSurfaceView = glass
         panel.contentView?.addSubview(glass)
-        panel.contentView?.addSubview(scrim)
         panel.contentView?.addSubview(webView)
-    }
-
-    /// macOS 26+ 用系统 Liquid Glass（NSGlassEffectView），更早的系统退回
-    /// NSVisualEffectView 的 .hudWindow 材质 —— 两者都是 .behindWindow 混合，
-    /// 会真实采样面板后面的视频画面。
-    private func makeGlassBackground(in container: NSView?, radius: CGFloat) -> NSView {
-        let bounds = container?.bounds ?? .zero
-
-        #if HAS_MACOS26_SDK
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            // .clear 是给「压在媒体内容上」的档位：比 .regular 透得多，
-            // 底下正在播的视频能透上来，白字靠原生 scrim 层保住对比。
-            glass.style = .clear
-            glass.cornerRadius = radius
-            glass.frame = bounds
-            glass.autoresizingMask = [.width, .height]
-            return glass
-        }
-        #endif
-
-        let fx = NSVisualEffectView()
-        fx.material = .hudWindow
-        fx.blendingMode = .behindWindow
-        fx.state = .active
-        fx.frame = bounds
-        fx.autoresizingMask = [.width, .height]
-        fx.wantsLayer = true
-        fx.layer?.cornerRadius = radius
-        fx.layer?.cornerCurve = .continuous
-        fx.layer?.masksToBounds = true
-        return fx
-    }
-
-    /// 原生深中性色 scrim 层：与 NSGlassEffectView 同帧缩放，杜绝网页窗口尺寸变化时的棱角与白块。
-    private func makeScrimView(in container: NSView?, radius: CGFloat) -> NSView {
-        let view = NSView(frame: container?.bounds ?? .zero)
-        view.autoresizingMask = [.width, .height]
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(srgbRed: 18/255, green: 18/255, blue: 22/255, alpha: 0.56).cgColor
-        view.layer?.cornerRadius = radius
-        view.layer?.cornerCurve = .continuous
-        view.layer?.masksToBounds = true
-        view.layer?.borderWidth = 0.5
-        view.layer?.borderColor = NSColor(white: 1.0, alpha: 0.14).cgColor
-        return view
     }
 
     func loadContent() {
@@ -267,8 +225,7 @@ class SubtitleOverlayPanelController: NSWindowController, WKScriptMessageHandler
         CATransaction.setDisableActions(true)
         panel.setFrame(frame, display: true, animate: animate)
         if let contentBounds = panel.contentView?.bounds {
-            glassBackgroundView?.frame = contentBounds
-            scrimView?.frame = contentBounds
+            glassSurfaceView?.syncFrame(contentBounds)
             webView?.frame = contentBounds
         }
         CATransaction.commit()

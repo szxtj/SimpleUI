@@ -20,7 +20,7 @@ public class OCRManager: NSObject {
     public static let shared = OCRManager()
 
     private var hudPanel: OCRHUDPanel?
-    private var effectView: NSVisualEffectView?
+    private var effectView: GlassSurfaceView?
     private var iconView: NSImageView?
     private var labelView: NSTextField?
     private var progressIndicator: NSProgressIndicator?
@@ -57,16 +57,15 @@ public class OCRManager: NSObject {
         panel.ignoresMouseEvents = true
         panel.animationBehavior = .none
 
-        let effect = NSVisualEffectView(frame: panel.contentView?.bounds ?? .zero)
+        let effect = GlassSurfaceView(
+            frame: panel.contentView?.bounds ?? .zero,
+            cornerRadius: 23,
+            material: .underWindowBackground,
+            scrimAlpha: 0.44,
+            borderAlpha: 0.20,
+            sheenAlpha: 0.14
+        )
         effect.autoresizingMask = [.width, .height]
-        effect.material = .hudWindow
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 23
-        effect.layer?.masksToBounds = true
-        effect.layer?.borderWidth = 1
-        effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
 
         // 容器 Stack
         let stack = NSStackView(frame: effect.bounds)

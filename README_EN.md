@@ -40,7 +40,7 @@ SimpleUI is a native macOS offline AI workbench built for Apple Silicon. Alongsi
   <img src="docs/assets/subtitles-en.png" alt="Live bilingual captions overlay (English)" width="760" />
 </p>
 <p align="center">
-  <sub><b>Live Bilingual Captions (Menu bar)</b> · On-device system audio capture · Liquid Glass on macOS 26+ (frosted glass on macOS 15) · loads on open, unloads on close</sub>
+  <sub><b>Live Bilingual Captions (Menu bar)</b> · On-device system audio capture · fast sentence-end flushing · loads on open, unloads on close</sub>
 </p>
 
 <table>
@@ -137,8 +137,8 @@ Built for technical writing, research notes, and office workflows, each output b
 
 | Tier | Specification | Notes |
 | :--- | :--- | :--- |
-| **Recommended (Reference Machine)** | **MacBook Air (M4, 10-core CPU)** · **16 GB Unified Memory** · **macOS 26+** *(tested on macOS 27.4)* | Runs built-in chat, Live Captions, Voice Input, OCR, TTS, Folder Search, and native **Liquid Glass** |
-| **Minimum** | Apple Silicon (M1 / M2 / M3 / M4, **`arm64`**) · **16 GB Unified Memory** · **macOS 15+** | Falls back to frosted glass (`NSVisualEffectView`) on macOS 15; Intel Macs are not supported |
+| **Recommended (Reference Machine)** | **MacBook Air (M4, 10-core CPU)** · **16 GB Unified Memory** · **macOS 26+** *(tested on macOS 27.4)* | Smoothly runs built-in chat, Live Captions, Voice Input, OCR, TTS, and Folder Search |
+| **Minimum** | Apple Silicon (M1 / M2 / M3 / M4, **`arm64`**) · **16 GB Unified Memory** · **macOS 15+** | Intel Macs are not supported |
 | **Power Users** | **24 GB–36 GB+ Unified Memory** · fast external SSD | More headroom for concurrent services or mounting external engines like Watershed |
 
 > Model weights download on demand with resumable transfers, automatic weight sharing across modules, and one-click removal:
@@ -169,7 +169,7 @@ Download the latest `SimpleUI-v*-arm64.dmg` from [Releases](https://github.com/s
 
 ### Option 2: Run or Build from Source
 
-Requires Node.js ≥ 22.6 (24 recommended) and macOS 15+ (plus Xcode Command Line Tools; macOS 26+ SDK enables Liquid Glass automatically, while macOS 15 SDK compiles cleanly with frosted glass fallback).
+Requires Node.js ≥ 22.6 (24 recommended) and macOS 15+ (plus Xcode Command Line Tools).
 
 ```bash
 ./start.sh                                  # Start local web preview

@@ -40,7 +40,7 @@ SimpleUI 是一个运行在 Apple Silicon 上的 macOS 原生离线 AI 工具箱
   <img src="docs/assets/subtitles-cn.png" alt="实时双语字幕悬浮窗" width="760" />
 </p>
 <p align="center">
-  <sub><b>实时双语字幕（菜单栏开启）</b> · 离线监听系统音频 · macOS 26+ 支持液态玻璃（macOS 15 回退经典毛玻璃）· 开窗加载、关窗释放显存</sub>
+  <sub><b>实时双语字幕（菜单栏开启）</b> · 离线监听系统音频 · 句末标点快通出字 · 开窗加载、关窗释放显存</sub>
 </p>
 
 <table>
@@ -137,8 +137,8 @@ SimpleUI 是一个运行在 Apple Silicon 上的 macOS 原生离线 AI 工具箱
 
 | 档位 | 配置 | 说明 |
 | :--- | :--- | :--- |
-| **推荐配置（开发机实测）** | **MacBook Air (M4, 10 核 CPU)** · **16 GB 统一内存** · **macOS 26+**（实测环境 macOS 27.4） | 可流畅运行内置对话模型、实时双语字幕、语音输入、OCR、TTS、文件夹检索，并启用系统 **Liquid Glass** 液态玻璃 |
-| **最低要求** | Apple Silicon（M1 / M2 / M3 / M4，**`arm64`**）· **16 GB 统一内存** · **macOS 15+** | macOS 15 自动回退经典毛玻璃（`NSVisualEffectView`）；不支持 Intel Mac |
+| **推荐配置（开发机实测）** | **MacBook Air (M4, 10 核 CPU)** · **16 GB 统一内存** · **macOS 26+**（实测环境 macOS 27.4） | 可流畅运行内置对话模型、实时双语字幕、语音输入、OCR、TTS、文件夹检索 |
+| **最低要求** | Apple Silicon（M1 / M2 / M3 / M4，**`arm64`**）· **16 GB 统一内存** · **macOS 15+** | 不支持 Intel Mac |
 | **进阶配置** | **24 GB ~ 36 GB+ 统一内存** · 外置高速 SSD | 适合同时运行多项服务，或挂载 Watershed 等外置大模型 |
 
 > 所有模型权重均按需下载，支持断点续传、跨模块权重共享及一键卸载：
@@ -169,7 +169,7 @@ SimpleUI 是一个运行在 Apple Silicon 上的 macOS 原生离线 AI 工具箱
 
 ### 方式二：从源码运行 / 打包
 
-环境要求：Node.js ≥ 22.6（推荐 24）、macOS 15+（构建原生 App 需 Xcode Command Line Tools；macOS 26+ SDK 自动启用 Liquid Glass，macOS 15 SDK 自动回退毛玻璃）。
+环境要求：Node.js ≥ 22.6（推荐 24）、macOS 15+（构建原生 App 需 Xcode Command Line Tools）。
 
 ```bash
 ./start.sh                                  # 启动本地 Web 预览

@@ -130,18 +130,8 @@ safe_remove "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 echo "[3/4] Compile native app and bundle runtimes"
-SWIFT_SDK_FLAGS=()
-SDK_PATH="$(xcrun --show-sdk-path 2>/dev/null || true)"
-if [ -n "$SDK_PATH" ] && [ -f "$SDK_PATH/System/Library/Frameworks/AppKit.framework/Headers/NSGlassEffectView.h" ]; then
-    SWIFT_SDK_FLAGS+=(-D HAS_MACOS26_SDK)
-    echo "  - macOS SDK: $(xcrun --show-sdk-version 2>/dev/null || echo '26+') (Liquid Glass enabled)"
-else
-    echo "  - macOS SDK: $(xcrun --show-sdk-version 2>/dev/null || echo '15') (Liquid Glass disabled; using NSVisualEffectView)"
-fi
-
 swiftc -O \
     -target arm64-apple-macos15.0 \
-    ${SWIFT_SDK_FLAGS[@]+"${SWIFT_SDK_FLAGS[@]}"} \
     -framework Cocoa \
     -framework WebKit \
     -framework Carbon \
@@ -162,6 +152,7 @@ swiftc -O \
     mac_app/src/StatusBarController.swift \
     mac_app/src/VoiceInputManager.swift \
     mac_app/src/VoiceOverlayPanelController.swift \
+    mac_app/src/GlassSurfaceView.swift \
     mac_app/src/SubtitleOverlayPanelController.swift \
     mac_app/src/MarkdownEditorPanelController.swift \
     mac_app/src/FolderSearchPanelController.swift \
