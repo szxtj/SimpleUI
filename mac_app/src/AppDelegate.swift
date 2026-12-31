@@ -69,7 +69,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // 注意：字幕窗口（subtitleOverlayController）严格按需加载，启动时不预加载 WebView 或后台模型
         startBackendAndLoadUI()
 
-        // Register Global HotKeys (Option + Space for Spotlight, Control + Space for Translator, Command + Shift + 2 for OCR)
+        // Register Global HotKeys (Option + Space for Spotlight, Option + Shift + Space for Translator, Command + Shift + 2 for OCR)
         HotKeyManager.shared.onTrigger = { [weak self] in
             self?.spotlightController.toggle()
         }
@@ -80,6 +80,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             OCRManager.shared.startCapture()
         }
         HotKeyManager.shared.register()
+
+        // 监听焦点窗口变化，驱动顶部菜单栏（方案 C：上下文自适应）
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWindowDidBecomeKey(_:)),
+            name: NSWindow.didBecomeKeyNotification,
+            object: nil
+        )
 
         // 全局语音输入：长按右侧 Command 键 → 语音转文字
         // 状态实时驱动屏幕底部居中的悬浮胶囊 UI
@@ -112,8 +120,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusBarController.onToggleSubtitles = { [weak self] in
             self?.subtitleOverlayController.toggle()
         }
+        statusBarController.onOpenOCR = {
+            OCRManager.shared.startCapture()
+        }
         subtitleOverlayController.onVisibilityChanged = { [weak self] visible in
             self?.statusBarController?.updateSubtitleActiveState(visible)
+            self?.updateWindowMenuSubtitleState(visible)
         }
         statusBarController.setup()
     }
@@ -127,6 +139,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self.mainWindowController.showAndFocus()
                     self.spotlightController.loadContent()
                     self.voiceOverlayController.loadContent()
+                    self.statusBarController?.refreshStatuses()
                 } else {
                     self.presentProxyStartupFailureAlert()
                 }
@@ -209,6 +222,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func teardownUI() {
         guard !didTeardownUI else { return }
         didTeardownUI = true
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         translationPanelController?.hide()
         subtitleOverlayController?.hide()
         markdownEditorController?.hide()
@@ -226,26 +240,96 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessManager.shared.stop()
     }
 
+    // MARK: - 顶部菜单栏（方案 C：5 个一级菜单，文件/视图随焦点窗口自适应）
+
+    private enum MenuContext {
+        case main
+        case markdownEditor
+        case folderSearch
+        case spotlight
+        case translator
+    }
+
+    private var fileMenu: NSMenu?
+    private var viewMenu: NSMenu?
+    private var windowMenuSubtitleItem: NSMenuItem?
+    private var isSubtitleOverlayVisible = false
+    private var lastAppliedMenuContext: MenuContext?
+
+    private func currentMenuContext() -> MenuContext {
+        guard let key = NSApp.keyWindow else { return .main }
+        if key === markdownEditorController?.window { return .markdownEditor }
+        if key === folderSearchController?.window { return .folderSearch }
+        if key === spotlightController?.window { return .spotlight }
+        if key === translationPanelController?.window { return .translator }
+        return .main
+    }
+
+    @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
+        let context = currentMenuContext()
+        guard context != lastAppliedMenuContext else { return }
+        rebuildAdaptiveMenus(for: context)
+    }
+
+    func updateWindowMenuSubtitleState(_ active: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            self?.isSubtitleOverlayVisible = active
+            self?.windowMenuSubtitleItem?.state = active ? .on : .off
+        }
+    }
+
     func setupMainMenu() {
         let isZh = AppLocale.isZh
         let mainMenu = NSMenu()
 
-        // 1. Application Menu
+        // 1. Application Menu (SimpleUI)
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: isZh ? "关于 SimpleUI" : "About SimpleUI", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.autoenablesItems = false
+        let aboutItem = NSMenuItem(
+            title: isZh ? "关于 SimpleUI" : "About SimpleUI",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(aboutItem)
         appMenu.addItem(NSMenuItem.separator())
+
+        let settingsItem = NSMenuItem(
+            title: isZh ? "设置…" : "Settings…",
+            action: #selector(openSettingsGeneral),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+
+        let storageItem = NSMenuItem(
+            title: isZh ? "存储与空间…" : "Storage & Media…",
+            action: #selector(openSettingsStorage),
+            keyEquivalent: ""
+        )
+        storageItem.target = self
+        appMenu.addItem(storageItem)
+        appMenu.addItem(NSMenuItem.separator())
+
         appMenu.addItem(withTitle: isZh ? "隐藏 SimpleUI" : "Hide SimpleUI", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = NSMenuItem(title: isZh ? "隐藏其他" : "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(hideOthers)
         appMenu.addItem(withTitle: isZh ? "显示全部" : "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(withTitle: isZh ? "退出 SimpleUI" : "Quit SimpleUI", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: isZh ? "退出并停止所有服务" : "Quit & Stop All Services", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
-        // 2. Edit Menu (Crucial for Cmd+C, Cmd+V, Cmd+A, Cmd+Z in WKWebView!)
+        // 2. File Menu (上下文自适应)
+        let fileMenuItem = NSMenuItem()
+        let newFileMenu = NSMenu(title: isZh ? "文件" : "File")
+        newFileMenu.autoenablesItems = false
+        fileMenuItem.submenu = newFileMenu
+        fileMenu = newFileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // 3. Edit Menu (Crucial for Cmd+C, Cmd+V, Cmd+A, Cmd+Z in WKWebView!)
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: isZh ? "编辑" : "Edit")
         editMenu.addItem(withTitle: isZh ? "撤销" : "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -260,47 +344,149 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
-        // 3. View Menu（实时双语字幕仅在状态栏菜单中开启，不在此处重复放置）
+        // 4. View Menu (上下文自适应；已移除 ⌘R)
         let viewMenuItem = NSMenuItem()
-        let viewMenu = NSMenu(title: isZh ? "视图" : "View")
-        let reloadItem = NSMenuItem(title: isZh ? "重新载入" : "Reload", action: #selector(reloadActiveWindow), keyEquivalent: "r")
-        viewMenu.addItem(reloadItem)
-        let toggleSpotlightItem = NSMenuItem(title: isZh ? "快捷悬浮窗" : "Mini Window", action: #selector(toggleSpotlightWindow), keyEquivalent: " ")
-        toggleSpotlightItem.keyEquivalentModifierMask = [.option]
-        viewMenu.addItem(toggleSpotlightItem)
-        let toggleTranslatorItem = NSMenuItem(title: isZh ? "快捷翻译" : "Quick Translate", action: #selector(toggleTranslatorWindow), keyEquivalent: " ")
-        toggleTranslatorItem.keyEquivalentModifierMask = [.control]
-        viewMenu.addItem(toggleTranslatorItem)
-        let ocrCaptureItem = NSMenuItem(title: isZh ? "截屏识别为 Markdown" : "Capture & OCR to Markdown", action: #selector(triggerOCRCapture), keyEquivalent: "2")
-        ocrCaptureItem.keyEquivalentModifierMask = [.command, .shift]
-        viewMenu.addItem(ocrCaptureItem)
-        viewMenuItem.submenu = viewMenu
+        let newViewMenu = NSMenu(title: isZh ? "视图" : "View")
+        newViewMenu.autoenablesItems = false
+        viewMenuItem.submenu = newViewMenu
+        viewMenu = newViewMenu
         mainMenu.addItem(viewMenuItem)
 
-        // 4. Window Menu
+        // 5. Window Menu (标准窗口操作 + 全部 6 个工具；全局热键仅作文字提示，不重复绑定 keyEquivalent)
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: isZh ? "窗口" : "Window")
         windowMenu.addItem(withTitle: isZh ? "最小化" : "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: isZh ? "缩放" : "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let fullScreenItem = NSMenuItem(
+            title: isZh ? "进入全屏" : "Enter Full Screen",
+            action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+        windowMenu.addItem(fullScreenItem)
         windowMenu.addItem(withTitle: isZh ? "关闭窗口" : "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(NSMenuItem.separator())
+
+        let mainWinItem = NSMenuItem(title: isZh ? "主窗口" : "Main Window", action: #selector(openMainWindow), keyEquivalent: "")
+        mainWinItem.target = self
+        windowMenu.addItem(mainWinItem)
+
+        let spotlightItem = NSMenuItem(title: isZh ? "悬浮快问  (⌥Space)" : "Spotlight  (⌥Space)", action: #selector(toggleSpotlightWindow), keyEquivalent: "")
+        spotlightItem.target = self
+        windowMenu.addItem(spotlightItem)
+
+        let translatorItem = NSMenuItem(title: isZh ? "快捷翻译  (⌥⇧Space)" : "Quick Translate  (⌥⇧Space)", action: #selector(toggleTranslatorWindow), keyEquivalent: "")
+        translatorItem.target = self
+        windowMenu.addItem(translatorItem)
+
+        let ocrItem = NSMenuItem(title: isZh ? "截屏识别为 Markdown  (⌘⇧2)" : "Capture & OCR to Markdown  (⌘⇧2)", action: #selector(triggerOCRCapture), keyEquivalent: "")
+        ocrItem.target = self
+        windowMenu.addItem(ocrItem)
+
+        let subtitleItem = NSMenuItem(title: isZh ? "实时双语字幕" : "Live Subtitles", action: #selector(toggleSubtitlesWindow), keyEquivalent: "")
+        subtitleItem.target = self
+        subtitleItem.state = isSubtitleOverlayVisible ? .on : .off
+        windowMenuSubtitleItem = subtitleItem
+        windowMenu.addItem(subtitleItem)
+
+        let folderSearchItem = NSMenuItem(title: isZh ? "文件夹检索" : "Folder Search", action: #selector(openFolderSearchWindow), keyEquivalent: "")
+        folderSearchItem.target = self
+        windowMenu.addItem(folderSearchItem)
+
+        let markdownItem = NSMenuItem(title: isZh ? "Markdown 编辑器" : "Markdown Editor", action: #selector(openMarkdownEditorWindow), keyEquivalent: "")
+        markdownItem.target = self
+        windowMenu.addItem(markdownItem)
+
+        windowMenu.addItem(NSMenuItem.separator())
+        windowMenu.addItem(withTitle: isZh ? "前置全部窗口" : "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
 
         NSApp.mainMenu = mainMenu
         NSApp.windowsMenu = windowMenu
+
+        // 根据当前焦点窗口填充文件/视图菜单（切语言时保留当前窗口上下文）
+        rebuildAdaptiveMenus(for: currentMenuContext())
     }
 
-    @objc private func reloadActiveWindow() {
-        if let key = NSApp.keyWindow {
-            if key === markdownEditorController?.window {
-                markdownEditorController?.reload()
-                return
-            }
-            if key === folderSearchController?.window {
-                folderSearchController?.reload()
-                return
+    private func makeActionItem(_ title: String, action: Selector, enabled: Bool = true) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.isEnabled = enabled
+        return item
+    }
+
+    private func rebuildAdaptiveMenus(for context: MenuContext) {
+        lastAppliedMenuContext = context
+        let isZh = AppLocale.isZh
+
+        // --- File Menu ---
+        if let fm = fileMenu {
+            fm.removeAllItems()
+            switch context {
+            case .main:
+                fm.addItem(makeActionItem(isZh ? "新建对话" : "New Chat", action: #selector(triggerNewChatInActiveWindow)))
+            case .markdownEditor:
+                fm.addItem(makeActionItem(isZh ? "打开…" : "Open…", action: #selector(triggerMarkdownOpen)))
+                fm.addItem(NSMenuItem.separator())
+                fm.addItem(makeActionItem(isZh ? "保存  (⌘S)" : "Save  (⌘S)", action: #selector(triggerMarkdownSave)))
+                fm.addItem(makeActionItem(isZh ? "另存为…  (⇧⌘S)" : "Save As…  (⇧⌘S)", action: #selector(triggerMarkdownSaveAs)))
+            case .folderSearch:
+                fm.addItem(makeActionItem(isZh ? "添加文件夹…" : "Add Folder…", action: #selector(triggerFolderSearchAdd)))
+            case .spotlight:
+                fm.addItem(makeActionItem(isZh ? "新建对话" : "New Chat", action: #selector(triggerNewChatInActiveWindow)))
+                fm.addItem(makeActionItem(isZh ? "在主窗口打开" : "Open in Main Window", action: #selector(triggerSpotlightOpenInMain)))
+            case .translator:
+                fm.addItem(makeActionItem(isZh ? "清空输入" : "Clear Input", action: #selector(triggerTranslatorClear)))
             }
         }
-        mainWindowController?.reload()
+
+        // --- View Menu ---
+        if let vm = viewMenu {
+            vm.removeAllItems()
+            switch context {
+            case .main:
+                vm.addItem(makeActionItem(isZh ? "切换侧边栏" : "Toggle Sidebar", action: #selector(triggerMainToggleSidebar)))
+                vm.addItem(makeActionItem(isZh ? "切换知识库面板" : "Toggle Knowledge Panel", action: #selector(triggerMainToggleRightPanel)))
+                vm.addItem(makeActionItem(isZh ? "缩小为悬浮快问" : "Shrink to Spotlight", action: #selector(triggerMainShrinkToSpotlight)))
+                vm.addItem(NSMenuItem.separator())
+                vm.addItem(makeActionItem(isZh ? "放大字号  (⌘+)" : "Zoom In  (⌘+)", action: #selector(triggerZoomIn)))
+                vm.addItem(makeActionItem(isZh ? "缩小字号  (⌘-)" : "Zoom Out  (⌘-)", action: #selector(triggerZoomOut)))
+            case .markdownEditor:
+                vm.addItem(makeActionItem(isZh ? "编辑模式" : "Edit Mode", action: #selector(triggerMarkdownModeEdit)))
+                vm.addItem(makeActionItem(isZh ? "分栏模式" : "Split Mode", action: #selector(triggerMarkdownModeSplit)))
+                vm.addItem(makeActionItem(isZh ? "浏览模式" : "Preview Mode", action: #selector(triggerMarkdownModePreview)))
+                vm.addItem(NSMenuItem.separator())
+                vm.addItem(makeActionItem(isZh ? "放大字号  (⌘+)" : "Zoom In  (⌘+)", action: #selector(triggerZoomIn)))
+                vm.addItem(makeActionItem(isZh ? "缩小字号  (⌘-)" : "Zoom Out  (⌘-)", action: #selector(triggerZoomOut)))
+            case .spotlight:
+                vm.addItem(makeActionItem(isZh ? "放大字号  (⌘+)" : "Zoom In  (⌘+)", action: #selector(triggerZoomIn)))
+                vm.addItem(makeActionItem(isZh ? "缩小字号  (⌘-)" : "Zoom Out  (⌘-)", action: #selector(triggerZoomOut)))
+            case .folderSearch, .translator:
+                let empty = NSMenuItem(
+                    title: isZh ? "无可用视图操作" : "No View Actions",
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                empty.isEnabled = false
+                vm.addItem(empty)
+            }
+        }
+    }
+
+    // MARK: - 菜单动作
+
+    @objc private func openSettingsGeneral() {
+        mainWindowController?.openSettingsTab("general")
+    }
+
+    @objc private func openSettingsStorage() {
+        mainWindowController?.openSettingsTab("storage")
+    }
+
+    @objc private func openMainWindow() {
+        mainWindowController?.showAndFocus()
     }
 
     @objc private func toggleSpotlightWindow() {
@@ -313,6 +499,92 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func triggerOCRCapture() {
         OCRManager.shared.startCapture()
+    }
+
+    @objc private func toggleSubtitlesWindow() {
+        subtitleOverlayController?.toggle()
+    }
+
+    @objc private func openFolderSearchWindow() {
+        folderSearchController?.show()
+    }
+
+    @objc private func openMarkdownEditorWindow() {
+        markdownEditorController?.showAndFocus()
+    }
+
+    @objc private func triggerNewChatInActiveWindow() {
+        if currentMenuContext() == .spotlight {
+            spotlightController?.createNewChat()
+        } else {
+            mainWindowController?.createNewChat()
+        }
+    }
+
+    @objc private func triggerSpotlightOpenInMain() {
+        spotlightController?.openInMainWindow()
+    }
+
+    @objc private func triggerMarkdownOpen() {
+        markdownEditorController?.triggerOpen()
+    }
+
+    @objc private func triggerMarkdownSave() {
+        markdownEditorController?.triggerSave(saveAs: false)
+    }
+
+    @objc private func triggerMarkdownSaveAs() {
+        markdownEditorController?.triggerSave(saveAs: true)
+    }
+
+    @objc private func triggerMarkdownModeEdit() {
+        markdownEditorController?.setMode("edit")
+    }
+
+    @objc private func triggerMarkdownModeSplit() {
+        markdownEditorController?.setMode("split")
+    }
+
+    @objc private func triggerMarkdownModePreview() {
+        markdownEditorController?.setMode("preview")
+    }
+
+    @objc private func triggerFolderSearchAdd() {
+        folderSearchController?.triggerAddFolder()
+    }
+
+    @objc private func triggerTranslatorClear() {
+        translationPanelController?.clearInput()
+    }
+
+    @objc private func triggerMainToggleSidebar() {
+        mainWindowController?.toggleSidebar()
+    }
+
+    @objc private func triggerMainToggleRightPanel() {
+        mainWindowController?.toggleRightPanel()
+    }
+
+    @objc private func triggerMainShrinkToSpotlight() {
+        mainWindowController?.shrinkToSpotlight()
+    }
+
+    @objc private func triggerZoomIn() {
+        switch currentMenuContext() {
+        case .markdownEditor: markdownEditorController?.adjustFontSize(delta: 1)
+        case .spotlight: spotlightController?.adjustFontSize(delta: 1)
+        case .main: mainWindowController?.adjustFontSize(delta: 1)
+        default: break
+        }
+    }
+
+    @objc private func triggerZoomOut() {
+        switch currentMenuContext() {
+        case .markdownEditor: markdownEditorController?.adjustFontSize(delta: -1)
+        case .spotlight: spotlightController?.adjustFontSize(delta: -1)
+        case .main: mainWindowController?.adjustFontSize(delta: -1)
+        default: break
+        }
     }
 }
 

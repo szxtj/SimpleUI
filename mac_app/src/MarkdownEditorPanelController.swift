@@ -45,6 +45,23 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
         webView?.reload()
     }
 
+    func triggerOpen() {
+        webView?.evaluateJavaScript("window.__mdOpen && window.__mdOpen()") { _, _ in }
+    }
+
+    func triggerSave(saveAs: Bool) {
+        webView?.evaluateJavaScript("window.__mdSave && window.__mdSave(\(saveAs ? "true" : "false"))") { _, _ in }
+    }
+
+    func setMode(_ mode: String) {
+        guard ["edit", "split", "preview"].contains(mode) else { return }
+        webView?.evaluateJavaScript("window.__mdSetMode && window.__mdSetMode('\(mode)')") { _, _ in }
+    }
+
+    func adjustFontSize(delta: Int) {
+        webView?.evaluateJavaScript("window.__adjustFontSize && window.__adjustFontSize(\(delta))") { _, _ in }
+    }
+
     // MARK: - 开窗
 
     func showAndFocus() {
@@ -65,6 +82,7 @@ final class MarkdownEditorPanelController: NSObject, NSWindowDelegate, WKNavigat
         if !p.isVisible {
             center(p)
         }
+        NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
         p.orderFrontRegardless()
         // 重开窗口时让页面把最新状态（文件名 / 未保存标记）再推一次：

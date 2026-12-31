@@ -103,7 +103,7 @@ export const SpotlightView: React.FC = () => {
   }, [page.top?.kind, page.depth]);
 
   // 对话内容字号独立调节（小窗口快捷键 ⌘+ / ⌘-，不影响其他区域）
-  const { fontSize: chatFontSize } = useChatFontSize({
+  const { fontSize: chatFontSize, zoomIn: zoomInChat, zoomOut: zoomOutChat } = useChatFontSize({
     storageKey: 'simpleui_spotlight_chat_font_size',
     defaultSize: 14.5,
     minSize: 12,
@@ -686,18 +686,27 @@ export const SpotlightView: React.FC = () => {
     }, 120);
   }, [currentSessionId, handoffToMain, initEmptySession]);
 
-  // Global shortcut listener (Cmd+O to open in main window)
+  // 供 macOS 顶部菜单栏调用（已移除无用的 ⌘O 快捷键）
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const w = window as any;
+    w.__newChat = () => {
       recordActivity();
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        handleOpenInMain();
-      }
+      void handleNewChat();
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleOpenInMain, recordActivity]);
+    w.__spotlightOpenInMain = () => {
+      recordActivity();
+      handleOpenInMain();
+    };
+    w.__adjustFontSize = (delta: number) => {
+      if (delta > 0) zoomInChat();
+      else if (delta < 0) zoomOutChat();
+    };
+    return () => {
+      delete w.__newChat;
+      delete w.__spotlightOpenInMain;
+      delete w.__adjustFontSize;
+    };
+  }, [handleNewChat, handleOpenInMain, recordActivity, zoomInChat, zoomOutChat]);
 
   const handlePaste = async (e: React.ClipboardEvent) => {
     if (!visionOk) return;

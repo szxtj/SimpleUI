@@ -51,7 +51,7 @@ SimpleUI is a native macOS offline AI workbench built for Apple Silicon. Alongsi
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/translate-en.png" alt="Quick Translate floating panel (English)" width="100%" /><br>
-      <sub><b>Quick Translate (⌃ Control + Space)</b><br>Quick / Detail modes · Markdown &amp; GFM tables · two-way TTS</sub>
+      <sub><b>Quick Translate (⌥⇧ Option + Shift + Space)</b><br>Quick / Detail modes · Markdown &amp; GFM tables · two-way TTS</sub>
     </td>
   </tr>
   <tr>
@@ -116,7 +116,7 @@ Built for technical writing, research notes, and office workflows, each output b
 | Shortcut / Entry | Feature | Description |
 | :--- | :--- | :--- |
 | **`⌥ Option + Space`** | Spotlight Quick Ask | Summon anywhere without stealing focus |
-| **`⌃ Control + Space`** | Quick Translate | Shares dual-slot process with captions (saves ~1.3 GB RAM) |
+| **`⌥⇧ Option + Shift + Space`** | Quick Translate | Shares dual-slot process with captions (saves ~1.3 GB RAM) |
 | **`⌘ ⇧ 2`** | Screen Capture OCR | Capture a region to extract Markdown &amp; LaTeX to clipboard |
 | **Hold Right `⌘`** | Global Voice Input | Release to insert or paste the transcript at the cursor |
 | **Menu bar icon** | Controls &amp; Windows | Toggle Live Captions, Folder Search, Markdown Editor &amp; service status |

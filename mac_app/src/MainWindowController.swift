@@ -254,6 +254,26 @@ class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDe
         webView.evaluateJavaScript(js) { _, _ in }
     }
 
+    func createNewChat() {
+        webView.evaluateJavaScript("window.__newChat && window.__newChat()") { _, _ in }
+    }
+
+    func toggleSidebar() {
+        webView.evaluateJavaScript("window.__toggleLeftSidebar && window.__toggleLeftSidebar()") { _, _ in }
+    }
+
+    func toggleRightPanel() {
+        webView.evaluateJavaScript("window.__toggleRightPanel && window.__toggleRightPanel()") { _, _ in }
+    }
+
+    func shrinkToSpotlight() {
+        webView.evaluateJavaScript("window.__shrinkToSpotlight && window.__shrinkToSpotlight()") { _, _ in }
+    }
+
+    func adjustFontSize(delta: Int) {
+        webView.evaluateJavaScript("window.__adjustFontSize && window.__adjustFontSize(\(delta))") { _, _ in }
+    }
+
     // MARK: - WKScriptMessageHandler
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "setModalOpen", let isOpen = message.body as? Bool {

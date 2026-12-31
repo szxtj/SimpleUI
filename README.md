@@ -51,7 +51,7 @@ SimpleUI 是一个运行在 Apple Silicon 上的 macOS 原生离线 AI 工具箱
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/translate-cn.png" alt="快速翻译浮窗" width="100%" /><br>
-      <sub><b>快速翻译浮窗（⌃ Control + Space）</b><br>快速 / 详解双模式 · 支持表格与 Markdown · 双向朗读</sub>
+      <sub><b>快速翻译浮窗（⌥⇧ Option + Shift + Space）</b><br>快速 / 详解双模式 · 支持表格与 Markdown · 双向朗读</sub>
     </td>
   </tr>
   <tr>
@@ -116,7 +116,7 @@ SimpleUI 是一个运行在 Apple Silicon 上的 macOS 原生离线 AI 工具箱
 | 快捷键 / 入口 | 功能 | 说明 |
 | :--- | :--- | :--- |
 | **`⌥ Option + Space`** | Spotlight 悬浮快问 | 随时唤起，不抢夺当前应用焦点 |
-| **`⌃ Control + Space`** | 快速翻译浮窗 | 与实时字幕共享双槽翻译进程（省 ~1.3 GB 内存） |
+| **`⌥⇧ Option + Shift + Space`** | 快速翻译浮窗 | 与实时字幕共享双槽翻译进程（省 ~1.3 GB 内存） |
 | **`⌘ ⇧ 2`** | 截屏 OCR 提取 Markdown | 框选屏幕区域，识别段落、表格和公式并写入剪贴板 |
 | **长按右侧 `⌘`** | 全局语音输入 | 松开后自动在当前应用光标处输入或粘贴 |
 | **菜单栏图标** | 服务总控与独立窗口 | 开启实时字幕、文件夹检索、Markdown 编辑器，查看服务状态 |

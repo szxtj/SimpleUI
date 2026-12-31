@@ -9,6 +9,7 @@ public final class TranslationPanelController: NSObject {
 
     private let viewModel: TranslationViewModel
     private var panel: TranslationSpotlightPanel?
+    var window: NSWindow? { panel }
     /// 已消费过的剪贴板版本号：同一份复制内容只自动翻译一次，避免每次呼出重译同一个词。
     private var lastHandledClipboardChangeCount: Int = -1
 
@@ -208,6 +209,21 @@ public final class TranslationPanelController: NSObject {
         } else {
             DispatchQueue.main.async { [weak self] in
                 self?.performHide()
+            }
+        }
+    }
+
+    public func clearInput() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            MainActor.assumeIsolated {
+                self.viewModel.cancelTranslation()
+                self.viewModel.stopSpeech()
+                self.viewModel.clearOutputSelection()
+                self.viewModel.inputText = ""
+                self.viewModel.outputText = ""
+                self.viewModel.errorMessage = nil
+                self.viewModel.requestFocus()
             }
         }
     }

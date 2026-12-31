@@ -424,32 +424,42 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     setShowStartupOverlay(false);
   }, []);
 
-  // Expose global hook for Swift wrapper showAndFocus evaluation & focus refresh
+  // Expose global hooks for native macOS menu bar actions (方案 C)
+  const menuActionsRef = useRef({
+    newChat: () => {},
+    toggleLeftSidebar: () => {},
+    toggleRightPanel: () => {},
+    shrinkToSpotlight: () => {},
+  });
+
   useEffect(() => {
     const handleFocus = () => {
       refreshState();
       setSettings(loadSettings());
     };
-    // @ts-expect-error global hook
-    window.reloadSessionsFromStorage = refreshState;
-    // @ts-expect-error global hook
-    window.__syncSessionStore = refreshState;
-    // @ts-expect-error global hook for macOS status bar menu deep-link
-    window.openSettingsTab = (tabId: SettingsTabId) => {
+    const w = window as any;
+    w.reloadSessionsFromStorage = refreshState;
+    w.__syncSessionStore = refreshState;
+    w.openSettingsTab = (tabId: SettingsTabId) => {
       if (!tabId) return;
       setSettingsTab(tabId);
       setSettingsTabNonce((n) => n + 1);
       setIsSettingsOpen(true);
     };
+    w.__newChat = () => menuActionsRef.current.newChat();
+    w.__toggleLeftSidebar = () => menuActionsRef.current.toggleLeftSidebar();
+    w.__toggleRightPanel = () => menuActionsRef.current.toggleRightPanel();
+    w.__shrinkToSpotlight = () => menuActionsRef.current.shrinkToSpotlight();
     window.addEventListener('focus', handleFocus);
     return () => {
       window.removeEventListener('focus', handleFocus);
-      // @ts-expect-error global hook
-      delete window.reloadSessionsFromStorage;
-      // @ts-expect-error global hook
-      delete window.__syncSessionStore;
-      // @ts-expect-error global hook
-      delete window.openSettingsTab;
+      delete w.reloadSessionsFromStorage;
+      delete w.__syncSessionStore;
+      delete w.openSettingsTab;
+      delete w.__newChat;
+      delete w.__toggleLeftSidebar;
+      delete w.__toggleRightPanel;
+      delete w.__shrinkToSpotlight;
     };
   }, [refreshState, setSettings]);
 
@@ -665,6 +675,13 @@ const MainWindowView: React.FC<MainWindowViewProps> = ({
     } catch {
       /* 非 macOS / 测试环境无桥 */
     }
+  };
+
+  menuActionsRef.current = {
+    newChat: () => { void handleNewSession(); },
+    toggleLeftSidebar,
+    toggleRightPanel,
+    shrinkToSpotlight: handleShrinkToSpotlight,
   };
 
   return (

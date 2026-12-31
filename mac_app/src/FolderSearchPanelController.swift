@@ -33,6 +33,10 @@ final class FolderSearchPanelController: NSObject, NSWindowDelegate, WKScriptMes
         webView?.reload()
     }
 
+    func triggerAddFolder() {
+        pickFolder()
+    }
+
     func hide() {
         panel?.orderOut(nil)
     }

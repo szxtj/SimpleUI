@@ -6,13 +6,15 @@ interface UseChatFontSizeOptions {
   minSize?: number;
   maxSize?: number;
   step?: number;
+  /** 是否监听 ⌘+ / ⌘- 快捷键（默认 true；分栏双区域时可用于按焦点启用其中一侧） */
+  enabled?: boolean;
 }
 
 /**
  * 独立管理对话内容字号的轻量 Hook：
- *   - 捕获 Cmd + / Cmd - / Cmd 0 快捷键；
- *   - 独立持久化到 localStorage（大窗口与小窗口互不影响）；
- *   - 仅调节对话内容区域（通过 CSS 变量 --chat-font-size），侧边栏/输入框/顶部工具栏等毫不受影响。
+ *   - 捕获 Cmd + / Cmd - 快捷键；
+ *   - 独立持久化到 localStorage（大窗口、小窗口与 Markdown 编辑/预览框互不影响）；
+ *   - 仅调节目标区域字号（通常通过 CSS 变量 --chat-font-size），其他 UI 不受影响。
  */
 export function useChatFontSize({
   storageKey,
@@ -20,6 +22,7 @@ export function useChatFontSize({
   minSize = 12,
   maxSize = 24,
   step = 1,
+  enabled = true,
 }: UseChatFontSizeOptions) {
   const [fontSize, setFontSize] = useState<number>(() => {
     try {
@@ -67,6 +70,7 @@ export function useChatFontSize({
 
 
   useEffect(() => {
+    if (!enabled) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       // 必须包含 Command (Mac) 或 Ctrl (Windows/Linux)
       if (!e.metaKey && !e.ctrlKey) return;
@@ -87,7 +91,7 @@ export function useChatFontSize({
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [zoomIn, zoomOut]);
+  }, [enabled, zoomIn, zoomOut]);
 
   return { fontSize, setFontSize: updateFontSize, zoomIn, zoomOut };
 }

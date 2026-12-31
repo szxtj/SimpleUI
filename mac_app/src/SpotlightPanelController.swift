@@ -340,6 +340,18 @@ class SpotlightPanelController: NSWindowController, WKScriptMessageHandler, WKNa
         window?.orderOut(nil)
     }
 
+    func createNewChat() {
+        webView?.evaluateJavaScript("window.__newChat && window.__newChat()") { _, _ in }
+    }
+
+    func openInMainWindow() {
+        webView?.evaluateJavaScript("window.__spotlightOpenInMain && window.__spotlightOpenInMain()") { _, _ in }
+    }
+
+    func adjustFontSize(delta: Int) {
+        webView?.evaluateJavaScript("window.__adjustFontSize && window.__adjustFontSize(\(delta))") { _, _ in }
+    }
+
     /// Resets the panel geometry to the compact bottom capsule state while hidden
     private func resetToCollapsedCapsuleWhileHidden() {
         guard let panel = window else { return }

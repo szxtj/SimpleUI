@@ -139,14 +139,36 @@ const UNTITLED_EN = 'Untitled.md';
 
 export const MarkdownEditorWindow: React.FC = () => {
   const { t, lang } = useI18n();
-  const { fontSize: chatFontSize } = useChatFontSize({
+  const [mode, setMode] = useState<EditorMode>('split');
+  /** 分栏模式下当前活跃区域：决定 ⌘+ / ⌘- 缩放编辑框还是预览框 */
+  const [activePane, setActivePane] = useState<'editor' | 'preview'>('editor');
+
+  const effectivePane: 'editor' | 'preview' =
+    mode === 'edit' ? 'editor' : mode === 'preview' ? 'preview' : activePane;
+
+  const {
+    fontSize: chatFontSize,
+    zoomIn: zoomInPreview,
+    zoomOut: zoomOutPreview,
+  } = useChatFontSize({
     storageKey: 'simpleui_md_editor_font_size',
     defaultSize: 15,
     minSize: 12,
     maxSize: 24,
+    enabled: effectivePane === 'preview',
   });
 
-  const [mode, setMode] = useState<EditorMode>('split');
+  const {
+    fontSize: editFontSize,
+    zoomIn: zoomInEditor,
+    zoomOut: zoomOutEditor,
+  } = useChatFontSize({
+    storageKey: 'simpleui_md_editor_edit_font_size',
+    defaultSize: 13.5,
+    minSize: 11,
+    maxSize: 24,
+    enabled: effectivePane === 'editor',
+  });
   const [text, setText] = useState('');
   const [savedText, setSavedText] = useState('');
   const [filePath, setFilePath] = useState<string | null>(null);
@@ -370,8 +392,37 @@ export const MarkdownEditorWindow: React.FC = () => {
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
   }, [handleOpen, handleSave]);
+
+  // 供 macOS 顶部菜单栏调用（方案 C：打开 / 保存 / 模式切换 / 按活跃区域缩放字号）
+  useEffect(() => {
+    const w = window as any;
+    w.__mdOpen = () => { void handleOpen(); };
+    w.__mdSave = (saveAs: boolean) => { handleSave(Boolean(saveAs)); };
+    w.__mdSetMode = (nextMode: EditorMode) => {
+      if (nextMode === 'edit' || nextMode === 'split' || nextMode === 'preview') {
+        setMode(nextMode);
+      }
+    };
+    w.__adjustFontSize = (delta: number) => {
+      if (effectivePane === 'editor') {
+        if (delta > 0) zoomInEditor();
+        else if (delta < 0) zoomOutEditor();
+      } else {
+        if (delta > 0) zoomInPreview();
+        else if (delta < 0) zoomOutPreview();
+      }
+    };
+    return () => {
+      delete w.__mdOpen;
+      delete w.__mdSave;
+      delete w.__mdSetMode;
+      delete w.__adjustFontSize;
+    };
+  }, [effectivePane, handleOpen, handleSave, zoomInEditor, zoomOutEditor, zoomInPreview, zoomOutPreview]);
 
   /** 用定界符包住选区（Cmd+B / Cmd+I / Cmd+K） */
   const wrapSelection = useCallback((before: string, after: string, placeholder: string) => {
@@ -447,7 +498,12 @@ export const MarkdownEditorWindow: React.FC = () => {
   );
 
   const previewPane = (
-    <div ref={previewRef} className="h-full overflow-y-auto overscroll-y-contain">
+    <div
+      ref={previewRef}
+      onMouseDown={() => setActivePane('preview')}
+      onPointerDown={() => setActivePane('preview')}
+      className="h-full overflow-y-auto overscroll-y-contain"
+    >
       <div className="mx-auto w-full max-w-[1280px] px-10 py-6" style={previewFontStyle}>
         {deferredText.trim() ? (
           <MarkdownRenderer content={deferredText} />
@@ -476,12 +532,16 @@ export const MarkdownEditorWindow: React.FC = () => {
       data-md-editor="true"
       value={text}
       onChange={(e) => setText(e.target.value)}
+      onFocus={() => setActivePane('editor')}
+      onMouseDown={() => setActivePane('editor')}
+      onPointerDown={() => setActivePane('editor')}
       onKeyDown={handleEditorKeyDown}
       onScroll={handleEditorScroll}
       spellCheck={false}
       autoCorrect="off"
       autoCapitalize="off"
-      className="w-full h-full resize-none outline-none bg-transparent px-7 py-6 font-mono text-[13.5px] leading-[1.75] text-[#1f2328] dark:text-[#e6e8ec] placeholder:text-zinc-400 dark:placeholder:text-zinc-600 selection:bg-blue-500/20"
+      style={{ fontSize: `${editFontSize}px`, lineHeight: 1.75 }}
+      className="w-full h-full resize-none outline-none bg-transparent px-7 py-6 font-mono text-[#1f2328] dark:text-[#e6e8ec] placeholder:text-zinc-400 dark:placeholder:text-zinc-600 selection:bg-blue-500/20"
       placeholder={t('mdEditorPlaceholder')}
     />
   );

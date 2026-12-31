@@ -1,0 +1,27 @@
+{
+  "name": "simpleui-promo-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:assets": "node scripts/prepare_assets.mjs",
+    "studio": "npm run prepare:assets && remotion studio",
+    "render:zh": "npm run prepare:assets && remotion render src/index.ts SimpleUIPromo out/SimpleUI-Promo-ZH.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p",
+    "render:en": "npm run prepare:assets && remotion render src/index.ts SimpleUIPromoEN out/SimpleUI-Promo-EN.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p",
+    "render:all": "npm run render:zh && npm run render:en",
+    "render": "npm run render:zh",
+    "still": "npm run prepare:assets && remotion still src/index.ts SimpleUIPromo"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.240",
+    "@remotion/transitions": "^4.0.240",
+    "lucide-react": "^0.469.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.240"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.7.3"
+  }
+}

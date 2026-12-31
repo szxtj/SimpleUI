@@ -64,3 +64,8 @@ bin/tts_runtime/
 # 与 bin/tts_runtime 同策略不入库；打包时复制进 App）
 bin/maple_runtime/
 /bin/pdftext
+
+# 推广视频工程（仅保留纯源码入库，依赖、素材副本与成片忽略）
+promo-video/node_modules/
+promo-video/out/
+promo-video/public/assets/

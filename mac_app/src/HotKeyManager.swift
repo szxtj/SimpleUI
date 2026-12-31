@@ -53,9 +53,9 @@ class HotKeyManager {
         let spotlightID = EventHotKeyID(signature: OSType(0x54464643), id: 1) // 'TFFC'
         RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), spotlightID, GetApplicationEventTarget(), 0, &spotlightHotKeyRef)
 
-        // 2. Control + Space -> 快捷翻译框 (Translator)
+        // 2. Option + Shift + Space -> 快捷翻译框 (Translator)
         let translatorID = EventHotKeyID(signature: OSType(0x54464643), id: 2)
-        RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey), translatorID, GetApplicationEventTarget(), 0, &translatorHotKeyRef)
+        RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey | shiftKey), translatorID, GetApplicationEventTarget(), 0, &translatorHotKeyRef)
 
         // 3. Command + Shift + 2 -> 截屏识别为 Markdown 并放入剪贴板 (OCR)
         let ocrID = EventHotKeyID(signature: OSType(0x54464643), id: 3)

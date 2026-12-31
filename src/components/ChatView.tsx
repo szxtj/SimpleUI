@@ -167,12 +167,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const prevLastUserMsgIdRef = useRef<string | undefined>(undefined);
 
   // 对话内容字号独立调节（大窗口快捷键 ⌘+ / ⌘-，不影响侧边栏/输入框）
-  const { fontSize: chatFontSize } = useChatFontSize({
+  const { fontSize: chatFontSize, zoomIn: zoomInChat, zoomOut: zoomOutChat } = useChatFontSize({
     storageKey: 'simpleui_main_chat_font_size',
     defaultSize: 15,
     minSize: 12,
     maxSize: 24,
   });
+
+  // 供 macOS 顶部「视图」菜单调用（避免与 JS 快捷键重复触发）
+  useEffect(() => {
+    const w = window as any;
+    w.__adjustFontSize = (delta: number) => {
+      if (delta > 0) zoomInChat();
+      else if (delta < 0) zoomOutChat();
+    };
+    return () => {
+      delete w.__adjustFontSize;
+    };
+  }, [zoomInChat, zoomOutChat]);
 
   /**
    * 对话窗口化：可见区 ± 2 轮 + 上下各约 1.2 屏预载；短会话全量挂载。

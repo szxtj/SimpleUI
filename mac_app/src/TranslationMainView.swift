@@ -172,8 +172,8 @@ struct TranslationMainView: View {
                             ? "Enter 终止翻译 · Esc 退出"
                             : "Enter: Stop · Esc: Close")
                         : (isZh
-                            ? "Enter 翻译 · Shift+Enter 换行 · Esc 退出 (⌃Space)"
-                            : "Enter: Translate · Shift+Enter: Newline · Esc: Close (⌃Space)")
+                            ? "Enter 翻译 · Shift+Enter 换行 · Esc 退出 (⌥⇧Space)"
+                            : "Enter: Translate · Shift+Enter: Newline · Esc: Close (⌥⇧Space)")
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
